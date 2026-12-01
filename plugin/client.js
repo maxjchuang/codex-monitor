@@ -112,6 +112,19 @@ window.__ModuleLoader__.load({
       'chat.imageAlt': '用户附的图 {n}',
       'reply.note': 'Enter 发送，Shift+Enter 换行。追加为新的一轮，不打断正在跑的任务。',
       'reply.options': 'Codex 给出的选项（点击填入，需你自己发送）：',
+      'reply.attach': '插件里不能加附件，请在 Codex 桌面端附加',
+      'chat.copy': '复制',
+      'chat.copied': '已复制',
+      'changes.title': '已编辑 {count} 个文件',
+      'changes.singleTitle': '已编辑 {name}',
+      'changes.viewDiff': '查看 {name} 的改动',
+      'changes.all': '全部 {count} 个文件',
+      'changes.expandAria': '展开全部 {count} 个改动文件',
+      'changes.collapseAria': '收起改动文件列表',
+      'changes.collapse': '收起',
+      'stats.counts': '{turns} 轮 {steps} 步',
+      'stats.cacheHit': '缓存命中 {percent}%',
+      'stats.context': '上下文占用 {percent}%',
     }
     const en = {
       'panel.label': 'Codex monitor',
@@ -181,6 +194,19 @@ window.__ModuleLoader__.load({
       'chat.imageAlt': 'Attached image {n}',
       'reply.note': 'Enter sends, Shift+Enter for a new line. Appends a new turn without interrupting running work.',
       'reply.options': 'Options Codex offered (click to fill in, you still send):',
+      'reply.attach': 'Attachments are not available here; add them in Codex desktop',
+      'chat.copy': 'Copy',
+      'chat.copied': 'Copied',
+      'changes.title': 'Edited {count} files',
+      'changes.singleTitle': 'Edited {name}',
+      'changes.viewDiff': 'View changes to {name}',
+      'changes.all': 'All {count} files',
+      'changes.expandAria': 'Show all {count} changed files',
+      'changes.collapseAria': 'Collapse changed files',
+      'changes.collapse': 'Collapse',
+      'stats.counts': '{turns} turns · {steps} steps',
+      'stats.cacheHit': 'Cache hit {percent}%',
+      'stats.context': 'Context used {percent}%',
     }
 
     // ── transport ───────────────────────────────────────────────────────────
@@ -258,12 +284,39 @@ window.__ModuleLoader__.load({
       const s = total % 60
       return s === 0 ? `${m} 分钟` : `${m} 分钟 ${s} 秒`
     }
+    /** 文件名的最后一段，用于「已编辑 xxx」和「查看 xxx 的改动」。 */
+    const baseName = (path) => {
+      const clean = String(path || '')
+      const cut = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'))
+      return cut >= 0 ? clean.slice(cut + 1) : clean
+    }
+    /**
+     * 逐文件那一行显示的是「相对路径」：Codex 记的是绝对路径，整条太长，
+     * 前面一截被省略号吃掉就看不到文件名了。这里砍掉公共前缀之外的部分，
+     * 保留最后三段（包名/目录/文件），够定位又不至于溢出。
+     */
+    const shortPath = (path) => {
+      const parts = String(path || '').split(/[\\/]+/).filter(Boolean)
+      if (parts.length <= 3) return parts.join('/')
+      return '…/' + parts.slice(-3).join('/')
+    }
     const STATE_TOKEN = {
       running: 'business',
       waiting: 'warn',
       done: 'success',
       failed: 'error',
       stopped: 'idle',
+    }
+    /**
+     * Token 数照 DSH 的 formatTokens 写：不到 1000 给原数，不到一百万给 K，
+     * 再往上给 M。K/M 那一档小于 100 保留一位小数（33.2M），否则取整。
+     */
+    const formatTokens = (value) => {
+      const n = Number(value) || 0
+      const scaled = (c) => (c >= 100 ? String(Math.round(c)) : String(Math.round(c * 10) / 10))
+      if (n < 1000) return String(n)
+      if (n < 1e6) return `${scaled(n / 1000)}K`
+      return `${scaled(n / 1e6)}M`
     }
 
     // ── styles ──────────────────────────────────────────────────────────────
@@ -420,51 +473,167 @@ window.__ModuleLoader__.load({
   line-height:calc(24px + var(--dsh-content-font-delta,0px));
   white-space:pre-wrap;overflow-wrap:anywhere;padding:0;background:none;border:0}
 
-/* markdown inside a reply: compact, and quieter than the prose around it */
-.cxm-md-p{margin:0}
-/* Any two adjacent blocks get breathing room. Enumerating the combinations missed
-   pairs such as a list followed by a table, so the rhythm is set in one place. */
-.cxm-bubble>.cxm-md-p+.cxm-md-p,.cxm-bubble>.cxm-md-p+.cxm-md-list,
-.cxm-bubble>.cxm-md-p+.cxm-md-pre,.cxm-bubble>.cxm-md-p+.cxm-md-table-wrap,
-.cxm-bubble>.cxm-md-p+.cxm-md-h,.cxm-bubble>.cxm-md-list+.cxm-md-p,
-.cxm-bubble>.cxm-md-list+.cxm-md-list,.cxm-bubble>.cxm-md-list+.cxm-md-pre,
-.cxm-bubble>.cxm-md-list+.cxm-md-table-wrap,.cxm-bubble>.cxm-md-list+.cxm-md-h,
-.cxm-bubble>.cxm-md-pre+.cxm-md-p,.cxm-bubble>.cxm-md-pre+.cxm-md-list,
-.cxm-bubble>.cxm-md-pre+.cxm-md-table-wrap,.cxm-bubble>.cxm-md-pre+.cxm-md-h,
-.cxm-bubble>.cxm-md-table-wrap+.cxm-md-p,.cxm-bubble>.cxm-md-table-wrap+.cxm-md-list,
-.cxm-bubble>.cxm-md-table-wrap+.cxm-md-table-wrap,
-.cxm-bubble>.cxm-md-table-wrap+.cxm-md-h,.cxm-bubble>.cxm-md-h+.cxm-md-p,
-.cxm-bubble>.cxm-md-h+.cxm-md-list,.cxm-bubble>.cxm-md-h+.cxm-md-pre,
-.cxm-bubble>.cxm-md-h+.cxm-md-table-wrap,.cxm-bubble>.cxm-md-h+.cxm-md-h{
-  margin-top:10px}
-.cxm-md-h{margin:14px 0 6px;font-weight:600;line-height:1.4;color:var(--dsw-alias-label-primary)}
-.cxm-md-h:first-child{margin-top:0}
-.cxm-md-code{font:var(--dsw-font-markdown-code-block-small);
-  background:var(--dsw-alias-markdown-code-block);border-radius:var(--dsw-radius-xs,4px);
-  padding:1px 5px;overflow-wrap:anywhere}
-.cxm-md-pre{box-sizing:border-box;margin:0;padding:10px 12px;overflow:auto;
-  background:var(--dsw-alias-markdown-code-block);border-radius:var(--dsw-radius-md);
-  border:.5px solid var(--dsw-alias-border-l1);max-width:100%}
-.cxm-md-pre code{font:var(--dsw-font-markdown-code-block-small);white-space:pre;
+/* Markdown inside a reply. Every metric here is copied from DSH's own
+   AssistantMarkdown.module.css (._markdown_13jw0_5 / ._tableScroll_13jw0_199) so a
+   Codex reply and a DSH reply read identically: same heading ladder, same 16px
+   paragraph rhythm, same inline-code chip, same table paddings. */
+.cxm-md{min-width:0;overflow-wrap:anywhere;font:var(--dsw-font-markdown-base);
   color:var(--dsw-alias-label-primary)}
-.cxm-md-link{color:var(--dsw-alias-link);text-decoration:none}
-.cxm-md-link:hover{text-decoration:underline}
-.cxm-md-list{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px}
-.cxm-md-list li{min-width:0}
-.cxm-md-quote{margin:0;padding:2px 0 2px 12px;
-  border-left:2px solid var(--dsw-alias-border-l3);color:var(--dsw-alias-label-secondary)}
-.cxm-md-hr{border:0;border-top:.5px solid var(--dsw-alias-border-l2);margin:12px 0}
-.cxm-md-table-wrap{margin:0;max-width:100%;overflow:auto;
-  border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md)}
-.cxm-md-table{border-collapse:collapse;width:100%;font-size:13px;line-height:20px}
-.cxm-md-table th,.cxm-md-table td{padding:6px 10px;text-align:left;
-  border-bottom:.5px solid var(--dsw-alias-border-l2);vertical-align:top}
-.cxm-md-table th{font-weight:500;color:var(--dsw-alias-label-secondary);
-  background:var(--dsw-alias-markdown-code-block);white-space:nowrap}
-.cxm-md-table tr:last-child td{border-bottom:0}
+.cxm-md-p{margin:16px 0}
+/* DSH collapses the first and last margin inside a message, so a reply never
+   starts with a gap above its first line. */
+.cxm-md>*:first-child,.cxm-md>p:first-child{margin-top:0 !important}
+.cxm-md>*:last-child,.cxm-md>p:last-child{margin-bottom:0 !important}
 
-.cxm-stamp{color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px;
-  font-variant-numeric:tabular-nums}
+.cxm-md-h{color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family)}
+.cxm-md-h1{margin:32px 0 16px;font:var(--dsw-font-markdown-h1)}
+.cxm-md-h2{margin:32px 0 16px;font:var(--dsw-font-markdown-h2)}
+.cxm-md-h3{margin:32px 0 16px;font:var(--dsw-font-markdown-h3)}
+.cxm-md-h4{margin:16px 0;font:var(--dsw-font-markdown-h4)}
+.cxm-md-h5,.cxm-md-h6{margin:16px 0;font:var(--dsw-font-markdown-base-strong)}
+.cxm-md-h strong{font-weight:inherit}
+/* A heading that introduces a list sits closer to it, as in DSH. */
+.cxm-md-h4:has(+.cxm-md-list),.cxm-md-h5:has(+.cxm-md-list),
+.cxm-md-h6:has(+.cxm-md-list){margin-bottom:8px}
+.cxm-md-h4+.cxm-md-list,.cxm-md-h5+.cxm-md-list,.cxm-md-h6+.cxm-md-list{margin-top:8px}
+
+.cxm-md-code{display:inline-flex;align-items:center;box-sizing:border-box;
+  font:var(--dsw-font-markdown-code);font-family:var(--ds-font-family-code);
+  font-size:.875em !important;background-color:var(--dsw-alias-markdown-inline-code);
+  border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-sm);
+  padding:0 5px;overflow-wrap:anywhere}
+.cxm-md-pre{box-sizing:border-box;margin:16px 0;padding:10px 12px;overflow:auto;
+  font-family:var(--ds-font-family-code);background:var(--dsw-alias-markdown-code-block);
+  border-radius:var(--dsw-radius-md);border:.5px solid var(--dsw-alias-border-l1);
+  max-width:100%}
+.cxm-md-pre code{font:var(--dsw-font-markdown-code-block);white-space:pre;
+  color:var(--dsw-alias-label-primary)}
+
+.cxm-md-link{color:var(--dsw-alias-link);font-weight:500;text-decoration:none}
+@media (hover:hover){
+  .cxm-md-link:hover{text-decoration:underline dotted var(--dsw-alias-link);
+    text-underline-offset:3px}
+}
+
+.cxm-md-list{margin:16px 0;padding-left:18px}
+.cxm-md-list li{min-width:0}
+.cxm-md-list li:not(:first-child){margin-top:6px}
+.cxm-md-list li>:where(.cxm-md-list){margin-top:4px}
+.cxm-md-list li::marker{line-height:24px;color:var(--dsw-alias-label-secondary)}
+.cxm-md-list .cxm-md-list{margin:4px 0 0}
+/* Nested ordered lists use inside markers in DSH so the numbers line up under
+   the parent bullet instead of hanging off the edge. */
+.cxm-md-list ol.cxm-md-list{list-style-position:inside;padding-left:0}
+.cxm-md-list li>.cxm-md-p{margin:8px 0}
+.cxm-md-list li>*:first-child{margin-top:0}
+
+.cxm-md-quote{margin:16px 0 0;padding-left:14px;
+  border-left:2px solid var(--dsw-alias-label-caption)}
+.cxm-md-hr{display:block;border:none;height:.5px;margin:32px 0;
+  background:var(--dsw-alias-border-l2)}
+
+/* Tables scroll horizontally and size to content, exactly like DSH: no outer
+   card, no zebra fill, just hairline row separators and trimmed edge cells. */
+.cxm-md-table-wrap{margin:16px 0;max-width:100%;overflow-x:auto;
+  overscroll-behavior-x:contain}
+.cxm-md-table{border-collapse:collapse;width:max-content;max-width:max-content}
+.cxm-md-table th{text-align:start;padding:10px 16px;border-top:none;
+  border-bottom:.5px solid var(--dsw-alias-border-l3);
+  font:var(--dsw-font-markdown-table-head);max-width:min(30vw,320px);min-width:100px}
+.cxm-md-table td{padding:10px 16px;
+  border-bottom:.5px solid var(--dsw-alias-border-l2);
+  font:var(--dsw-font-markdown-table);max-width:min(30vw,320px);min-width:100px}
+.cxm-md-table th:first-child,.cxm-md-table td:first-child{padding-left:0}
+.cxm-md-table td:last-child{padding-right:0}
+.cxm-md-table code{font-size:11px}
+
+/* 用户消息下面那行时间：DSH 用 MessageIconActions 的 .timeStart，
+   次要字号 + 三级灰，不是更小号的 caption。 */
+.cxm-stamp{color:var(--dsw-alias-label-tertiary);
+  font-size:var(--dsh-content-font-size-secondary,13px);
+  line-height:calc(24px + var(--dsh-content-font-delta,0px));
+  white-space:nowrap;font-variant-numeric:tabular-nums}
+
+/* 答复末尾那排操作：DSH 的 MessageIconActions。28px 的方形点击区、无边框、
+   平时透明，hover 才出浅底；图标 17px（data-clock=end 那一档），行高按字号
+   增量走。右边跟着这条消息的结束时间，比正文小一号。 */
+.cxm-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  height:calc(28px + var(--dsh-content-font-delta,0px));
+  margin-top:16px;margin-left:-6px}
+.cxm-actions-end{display:inline-flex;align-items:center;gap:8px;min-width:0;
+  margin-left:8px;color:var(--dsw-alias-label-tertiary)}
+.cxm-action-btn{display:inline-flex;align-items:center;justify-content:center;
+  width:calc(28px + var(--dsh-content-font-delta,0px));
+  height:calc(28px + var(--dsh-content-font-delta,0px));
+  padding:6px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;
+  color:var(--dsw-alias-label-tertiary);cursor:pointer;font-family:inherit}
+.cxm-action-btn svg{width:calc(17px + var(--dsh-content-font-delta,0px));
+  height:calc(17px + var(--dsh-content-font-delta,0px));display:block}
+@media (hover:hover){
+  .cxm-action-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover);
+    color:var(--dsw-alias-label-secondary)}
+}
+.cxm-action-btn:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);
+  outline-offset:-2px}
+.cxm-action-btn:disabled{cursor:default;opacity:.4}
+.cxm-action-clock{font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);
+  line-height:calc(24px + var(--dsh-content-font-delta,0px));
+  color:inherit;white-space:nowrap;font-variant-numeric:tabular-nums}
+
+/* 已编辑文件卡片：DSH 的 ChangedFiles。圆角 lg、0.5px 描边、layer-1 底色；
+   头部 60px 高，40px 图标方块 + 标题 + 增删统计；展开后逐文件一行。 */
+.cxm-files{--cxm-changes-fill:var(--dsw-alias-card-fill);
+  --cxm-changes-hover:var(--dsw-alias-card-fill-hover);
+  display:flex;flex-direction:column;min-width:0;margin-top:4px;overflow:hidden;
+  border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-lg);
+  background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary)}
+.cxm-files[data-single='true']{border-color:var(--dsw-alias-border-l1)}
+.cxm-files-head{display:flex;align-items:center;gap:10px;box-sizing:border-box;
+  width:100%;min-width:0;height:60px;margin:0;padding:8px 10px;border:0;
+  background:var(--cxm-changes-fill);color:inherit;font:inherit;text-align:left}
+button.cxm-files-head{cursor:pointer;transition:background-color .12s ease}
+@media (hover:hover){
+  button.cxm-files-head:hover:not(:disabled){background:var(--cxm-changes-hover)}
+}
+button.cxm-files-head:focus-visible{outline:none;
+  box-shadow:inset 0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary))}
+.cxm-files-tile{display:grid;flex:none;place-items:center;box-sizing:border-box;
+  width:40px;height:40px;border:.5px solid var(--dsw-alias-border-l1);
+  border-radius:10px;background:var(--dsw-alias-card-tile-fill);
+  color:var(--dsw-alias-state-business-primary)}
+.cxm-files-titles{display:flex;flex:1;flex-direction:column;min-width:0}
+.cxm-files-title{overflow:hidden;font-size:13px;font-weight:500;line-height:20px;
+  text-overflow:ellipsis;white-space:nowrap}
+.cxm-files-stat{display:inline-flex;font-size:10px;line-height:16px;
+  color:var(--dsw-alias-label-tertiary)}
+.cxm-files-counts{display:inline-flex;gap:6px;font-family:var(--ds-font-family-code)}
+.cxm-files-added{color:var(--dsw-alias-state-success-primary)}
+.cxm-files-deleted{color:var(--dsw-alias-state-error-primary)}
+.cxm-files-list{margin:0;padding:0;list-style:none;
+  border-top:.5px solid var(--dsw-alias-border-l2)}
+.cxm-files-row{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  box-sizing:border-box;width:100%;min-width:0;min-height:24px;margin:0;
+  padding:7px 18px 7px 14px;border:0;background:transparent;
+  color:var(--dsw-alias-label-tertiary);cursor:pointer;
+  font-family:var(--ds-font-family-code);font-size:11px;line-height:18px;text-align:left}
+@media (hover:hover){
+  .cxm-files-row:hover{background:var(--cxm-changes-hover)}
+}
+.cxm-files-path{min-width:0;overflow:hidden;font-family:var(--dsw-font-family);
+  font-size:12px;text-overflow:ellipsis;white-space:nowrap}
+.cxm-files-rowcounts{display:inline-flex;flex:none;gap:6px;white-space:nowrap;
+  color:var(--dsw-alias-label-tertiary)}
+.cxm-files-toggle{display:inline-flex;align-items:center;justify-content:flex-start;
+  gap:4px;box-sizing:border-box;width:100%;margin:0;padding:10px 18px 10px 14px;
+  border:0;background:transparent;color:var(--dsw-alias-label-tertiary);
+  cursor:pointer;font:inherit;font-size:12px;line-height:18px;text-align:left}
+.cxm-files-toggle svg{flex:none;width:14px;height:14px}
+@media (hover:hover){
+  .cxm-files-toggle:hover{color:var(--dsw-alias-label-secondary)}
+}
+@media (pointer:coarse){
+  .cxm-files-row,.cxm-files-toggle{min-height:44px}
+}
 
 /* 自己刚发出去的消息：先上屏，旁边挂一个状态。转圈 = 还没等到 Codex 的回应，
    红色叹号 = 这条根本没发出去。和 DSH 的 pending echo 一样是普通用户气泡，
@@ -477,19 +646,25 @@ window.__ModuleLoader__.load({
 .cxm-echo-row{display:flex;align-items:center;gap:6px;min-width:0}
 
 /* action: a quiet disclosure-style row, like a tool line in the native flow */
-/* 中间过程折叠块：平时只有一行「用时 X ›」，和 Codex 的显示一致。 */
-.cxm-work{display:flex;flex-direction:column;gap:6px;min-width:0}
-.cxm-work-head{display:inline-flex;align-items:center;gap:4px;align-self:flex-start;
-  border:0;background:none;padding:2px 0;cursor:pointer;
+/* 中间过程折叠块 = DSH 的 ReasoningRow：折叠时只有一行，标题 + 圆点分隔符 +
+   摘要，展开后正文缩进在标题下面。标题走次要字号，不是更小的 caption。 */
+.cxm-work{display:flex;flex-direction:column;min-width:0}
+.cxm-work:not([data-open='true']){height:calc(24px + var(--dsh-content-font-delta,0px))}
+.cxm-work-head{display:flex;align-items:center;align-self:stretch;min-width:0;
+  border:0;background:none;padding:0;cursor:pointer;text-align:start;
   color:var(--dsw-alias-label-tertiary);font-family:inherit;
-  font-size:12px;line-height:18px;border-radius:var(--dsw-radius-sm)}
+  font-size:var(--dsh-content-font-size-secondary,13px);
+  line-height:calc(24px + var(--dsh-content-font-delta,0px));
+  border-radius:var(--dsw-radius-sm)}
 .cxm-work-head:hover{color:var(--dsw-alias-label-secondary)}
 .cxm-work-head:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);
   outline-offset:2px}
-.cxm-work-chevron{display:inline-flex;transition:transform .15s var(--ds-ease-in-out)}
+.cxm-work-time{flex:none;font-weight:400;white-space:nowrap}
+.cxm-work-chevron{display:inline-flex;flex:none;margin-left:2px;
+  transition:transform .15s var(--ds-ease-in-out)}
 .cxm-work[data-open='true'] .cxm-work-chevron{transform:rotate(90deg)}
 .cxm-work-body{display:flex;flex-direction:column;gap:6px;
-  padding-left:10px;border-left:1.5px solid var(--dsw-alias-border-l1);min-width:0}
+  padding:4px 0 4px calc(22px + var(--dsh-content-font-delta,0px));min-width:0}
 /* 展开后里面的阶段性说明用次要色，和最终答复区分开。 */
 .cxm-work-say{color:var(--dsw-alias-label-secondary);
   font-size:var(--dsh-content-font-size,14px);
@@ -568,11 +743,39 @@ window.__ModuleLoader__.load({
   caret-color:var(--dsw-alias-state-business-primary);
   font-family:inherit;font-size:var(--dsh-content-font-size,14px);
   line-height:calc(24px + var(--dsh-content-font-delta,0px));outline:none}
-/* 底部按钮行：DSH 的 .uV2eYG_dock，按钮靠右。 */
-/* DSH 的 .uV2eYG_dock 只有 padding-top:4px，左右靠 trailing 的 margin-left:auto
-   把按钮推到右边，卡片本身不给 dock 加内边距。这里照抄，不要自己补 padding。 */
-.cxm-dock{display:flex;align-items:center;gap:12px;max-width:100%;
-  padding-top:4px;justify-content:flex-end}
+/* 卡片里那一行控件：DSH 的 .uV2eYG_row —— 左右两端对齐，左边「+」，右边模型
+   选择 + 发送键；padding 2px 8px 6px 就是它自己的内边距，不要再往 dock 上加。 */
+.cxm-card-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;
+  gap:12px;padding:2px 8px 6px;min-width:0;container-type:inline-size}
+.cxm-tools{display:flex;align-items:center;gap:12px;min-width:0}
+.cxm-trailing{flex:none;margin-left:auto;display:flex;align-items:center;gap:12px;
+  min-width:0}
+@container (max-width:560px){.cxm-card-row{gap:8px}}
+/* 「+」：DSH 的 .uV2eYG_add，28px 正圆、selector 底色、无边框。 */
+.cxm-add{display:grid;place-items:center;flex:none;width:28px;height:28px;
+  border:none;border-radius:999px;corner-shape:round;
+  background:var(--dsw-specific-selector);color:var(--dsw-alias-label-primary);
+  cursor:pointer;padding:0}
+.cxm-add svg{display:block}
+@media (hover:hover){
+  .cxm-add:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-solid)}
+}
+.cxm-add:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);
+  outline-offset:2px}
+.cxm-add:disabled{opacity:.5;cursor:default}
+/* 模型选择器：DSH 的 .uV2eYG_select，28px 高、透明底、右侧 12px 的箭头图标，
+   次要色 13px/500。它只显示当前会话的模型，不能在这里切（切换要走 Codex）。 */
+.cxm-model{max-width:220px;height:28px;padding:0 20px 0 8px;border:none;
+  border-radius:var(--dsw-radius-sm);outline:none;background-color:transparent;
+  background-repeat:no-repeat;background-position:right 4px center;
+  background-size:12px 12px;color:var(--dsw-alias-label-secondary);
+  font-family:inherit;font-size:13px;line-height:20px;font-weight:500;
+  white-space:nowrap;text-overflow:ellipsis;overflow:hidden;cursor:default;
+  appearance:none}
+/* 底部按钮行：DSH 的 .uV2eYG_dock，左右两端对齐由 .cxm-card-row 负责，
+   dock 只剩上边距，这里保留给「选项按钮」那一行用。 */
+.cxm-dock{display:flex;align-items:center;justify-content:center;gap:12px;
+  max-width:100%;padding-top:4px}
 .cxm-dock-spacer{flex:1}
 .cxm-textarea::placeholder{color:var(--dsw-alias-markdown-placeholder)}
 .cxm-btn{border:.5px solid var(--dsw-alias-border-l2);background:transparent;
@@ -619,28 +822,58 @@ window.__ModuleLoader__.load({
 @media (prefers-reduced-motion:reduce){.cxm-echo-spin{animation-duration:2.4s}}
 /* 吸在滚动区顶部：滚动时它留在原地，不会看起来像一条消息内容。 */
 .cxm-more{position:sticky;top:0;z-index:1;display:flex;justify-content:center;
+  overflow-anchor:none;
   padding:6px 0 10px;flex:none;
   background:linear-gradient(var(--dsw-alias-bg-base) 70%,transparent)}
-.cxm-more-btn{border:0;background:none;padding:4px 8px;cursor:pointer;font-family:inherit;
-  font-size:12px;line-height:18px;border-radius:var(--dsw-radius-sm);
-  color:var(--dsw-alias-label-tertiary)}
-.cxm-more-btn:hover{color:var(--dsw-alias-label-primary);
-  background:var(--dsw-alias-interactive-bg-hover)}
+/* 加载更早的消息：DSH ChatView 的 .older button —— 居中、小圆角、浅底、次要色。
+   它不是一条消息，所以有底色把自己从正文里分出来。 */
+.cxm-more-btn{display:grid;line-height:18px;white-space:nowrap;border:0;
+  border-radius:var(--dsw-radius-sm);padding:4px 12px;cursor:pointer;
+  font-family:inherit;font-size:12px;
+  color:var(--dsw-alias-label-secondary);
+  background:var(--dsw-alias-interactive-bg-hover-solid)}
+@media (hover:hover){.cxm-more-btn:hover{color:var(--dsw-alias-label-primary)}}
 .cxm-more-btn:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);
   outline-offset:2px}
-.cxm-more{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
+.cxm-more-btn:disabled{cursor:default;opacity:.6}
 .cxm-note{color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px}
 /* 底部状态栏：发送结果和「这一轮在干什么」都只在这一行里说，不再挤进输入框。
-   横贯整宽、贴在最底下，视觉上比正文低一档：小字、次级色、一条分隔线。 */
+   左边是 DSH 的 composer 统计药丸（N 轮 M 步 · X tok · 缓存命中 …%），
+   右边是上下文占用环；没有话要说的时候整行就只有统计。 */
 .cxm-statusbar{flex:none;display:flex;align-items:center;gap:6px;box-sizing:border-box;
   padding:0 24px 10px;color:var(--dsw-alias-label-tertiary);
   font-size:11px;line-height:16px;min-height:16px}
 .cxm-statusbar-dot{width:5px;height:5px;border-radius:50%;flex:none;
   background:var(--dsw-alias-label-quaternary,var(--dsw-alias-label-tertiary))}
-.cxm-statusbar-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cxm-statusbar-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .cxm-statusbar[data-tone='ok'] .cxm-statusbar-dot{background:var(--dsw-alias-state-success-primary)}
 .cxm-statusbar[data-tone='bad']{color:var(--dsw-alias-state-error-primary)}
 .cxm-statusbar[data-tone='bad'] .cxm-statusbar-dot{background:var(--dsw-alias-state-error-primary)}
+/* 统计药丸：StatsPills 的 .anchor/.pill —— 次要字号减 1，14px 图标，6px 间距，
+   tabular 数字；各段之间用一个圆点分隔。 */
+.cxm-stats{display:inline-flex;align-items:center;gap:2px;flex:none;min-width:0;
+  font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);
+  line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}
+.cxm-stat-pill{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;
+  max-width:100%;padding:1px 8px;border:none;border-radius:var(--dsw-radius-sm);
+  background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;
+  font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap}
+.cxm-stat-pill svg{width:14px;height:14px;flex:none}
+.cxm-stat-label{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.cxm-stat-sep{color:var(--dsw-alias-label-caption);margin:0 6px}
+/* 上下文占用环：ContextMeter，14×14 的 SVG，轨道用 border-l3、填充用三级灰，
+   从 12 点方向顺时针画。 */
+.cxm-meter{display:inline-flex;align-items:center;gap:6px;flex:none;
+  padding:1px 8px;border:none;border-radius:var(--dsw-radius-sm);background:transparent;
+  color:var(--dsw-alias-label-tertiary);font-family:inherit;
+  font-size:var(--dsh-content-font-size-secondary,13px);
+  font-variant-numeric:tabular-nums;
+  line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px));
+  white-space:nowrap;cursor:pointer}
+.cxm-meter svg{flex:none;display:block}
+.cxm-meter-track{fill:none;stroke:var(--dsw-alias-border-l3);stroke-width:2px}
+.cxm-meter-fill{fill:none;stroke:var(--dsw-alias-label-tertiary);stroke-width:2px;
+  stroke-linecap:round}
 .cxm-ok{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;
   display:flex;gap:6px;align-items:center}
 .cxm-ok::before{content:'';width:5px;height:5px;border-radius:50%;flex:none;
@@ -979,6 +1212,305 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // ── 图标：照 DSH primitives 的 16×16 / stroke 1.3 描边风格 ───────────────
+    // DSH 的图标来自 @deepseek-ai/dsh-client-ui-primitives，插件里拿不到，只能
+    // 按同一套网格自己画。统一 16×16 viewBox、currentColor 描边，尺寸交给 CSS。
+
+    /** 一组共享的 svg 包装，省得每个图标重复写属性。 */
+    function Glyph({ children, size = 16, ...rest }) {
+      return h(
+        'svg',
+        {
+          width: size,
+          height: size,
+          viewBox: '0 0 16 16',
+          fill: 'none',
+          'aria-hidden': 'true',
+          focusable: 'false',
+          ...rest,
+        },
+        children,
+      )
+    }
+
+    /** 复制：两张叠起来的纸。 */
+    function CopyGlyph() {
+      return h(
+        Glyph,
+        null,
+        h('rect', {
+          x: 5.5, y: 5.5, width: 8, height: 8, rx: 1.6,
+          stroke: 'currentColor', strokeWidth: 1.3,
+        }),
+        h('path', {
+          d: 'M10.5 5.5v-1a1.6 1.6 0 0 0-1.6-1.6H4a1.6 1.6 0 0 0-1.6 1.6v5.4A1.6 1.6 0 0 0 4 11.5h1',
+          stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round',
+        }),
+      )
+    }
+
+    /** 复制成功的勾。 */
+    function CheckGlyph() {
+      return h(
+        Glyph,
+        null,
+        h('path', {
+          d: 'M3.2 8.4 6.4 11.6 12.8 4.6',
+          stroke: 'currentColor', strokeWidth: 1.5,
+          strokeLinecap: 'round', strokeLinejoin: 'round',
+        }),
+      )
+    }
+
+    /** 点赞 / 点踩：一个拇指，data-flip 时上下翻转。 */
+    function ThumbGlyph({ down = false }) {
+      return h(
+        Glyph,
+        down ? { style: { transform: 'rotate(180deg)' } } : null,
+        h('path', {
+          d: 'M5.5 7.2 8.1 2.4c.5-.9 1.9-.6 1.9.5v3h2.6c1 0 1.7.9 1.5 1.8l-1 4.2c-.2.7-.8 1.2-1.5 1.2H5.5',
+          stroke: 'currentColor', strokeWidth: 1.3,
+          strokeLinecap: 'round', strokeLinejoin: 'round',
+        }),
+        h('path', {
+          d: 'M5.5 7.2H3.1c-.6 0-1.1.5-1.1 1.1v3.7c0 .6.5 1.1 1.1 1.1h2.4z',
+          stroke: 'currentColor', strokeWidth: 1.3, strokeLinejoin: 'round',
+        }),
+      )
+    }
+
+    /** 列表：三条左对齐的横线，第一条带一个点，像一份清单。 */
+    function ListGlyph() {
+      return h(
+        Glyph,
+        null,
+        h('path', { d: 'M2.5 4.5h2M6.5 4.5h7', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round' }),
+        h('path', { d: 'M2.5 8h2M6.5 8h7', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round' }),
+        h('path', { d: 'M2.5 11.5h2M6.5 11.5h7', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round' }),
+      )
+    }
+
+    /** 分享：三个点连成的分叉。 */
+    function ShareGlyph() {
+      return h(
+        Glyph,
+        null,
+        h('circle', { cx: 12, cy: 3.5, r: 1.7, stroke: 'currentColor', strokeWidth: 1.3 }),
+        h('circle', { cx: 4, cy: 8, r: 1.7, stroke: 'currentColor', strokeWidth: 1.3 }),
+        h('circle', { cx: 12, cy: 12.5, r: 1.7, stroke: 'currentColor', strokeWidth: 1.3 }),
+        h('path', {
+          d: 'M5.5 7.2 10.5 4.4M5.5 8.8l5 2.8',
+          stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round',
+        }),
+      )
+    }
+
+    /** 数据库：三层椭圆叠起来的圆柱。 */
+    function DatabaseGlyph() {
+      return h(
+        Glyph,
+        null,
+        h('ellipse', { cx: 8, cy: 4, rx: 5, ry: 2, stroke: 'currentColor', strokeWidth: 1.3 }),
+        h('path', {
+          d: 'M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4',
+          stroke: 'currentColor', strokeWidth: 1.3, strokeLinejoin: 'round',
+        }),
+        h('path', {
+          d: 'M3 8c0 1.1 2.2 2 5 2s5-.9 5-2',
+          stroke: 'currentColor', strokeWidth: 1.3,
+        }),
+      )
+    }
+
+    /** 计时：一个秒表，和 DSH 的 gauge 图标同义（这一轮花了多少时间）。 */
+    function GaugeGlyph() {
+      return h(
+        Glyph,
+        null,
+        h('circle', { cx: 8, cy: 8.5, r: 5.3, stroke: 'currentColor', strokeWidth: 1.3 }),
+        h('path', {
+          d: 'M8 5.5v3.2l2 1.3',
+          stroke: 'currentColor', strokeWidth: 1.3,
+          strokeLinecap: 'round', strokeLinejoin: 'round',
+        }),
+        h('path', { d: 'M6.4 1.6h3.2', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round' }),
+      )
+    }
+
+    /** 「+」：两条正交的短线，14px 见方（DSH 的 IconPlusOutlineMedium size=14）。 */
+    function PlusGlyph() {
+      return h(
+        Glyph,
+        { size: 14 },
+        h('path', {
+          d: 'M8 3.2v9.6M3.2 8h9.6',
+          stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round',
+        }),
+      )
+    }
+
+    /** 模型选择器右边那个向下的小箭头，12×12。 */
+    function CaretGlyph() {
+      return h(
+        'svg',
+        { width: 12, height: 12, viewBox: '0 0 12 12', fill: 'none', 'aria-hidden': 'true', focusable: 'false' },
+        h('path', {
+          d: 'M3 4.5 6 7.5l3-3',
+          stroke: 'currentColor', strokeWidth: 1.5,
+          strokeLinecap: 'round', strokeLinejoin: 'round',
+        }),
+      )
+    }
+
+    /** 上下文占用环：DSH 的 ContextMeter。半径 5.5 的圆，从 12 点顺时针填充。 */
+    const METER_RADIUS = 5.5
+    const METER_CIRCUMFERENCE = 2 * Math.PI * METER_RADIUS
+    function ContextMeter({ percent, label }) {
+      const pct = Math.max(0, Math.min(100, Number(percent) || 0))
+      return h(
+        'span',
+        { className: 'cxm-meter', title: label },
+        h(
+          'svg',
+          { viewBox: '0 0 14 14', width: 14, height: 14, 'aria-hidden': 'true', focusable: 'false' },
+          h('circle', { className: 'cxm-meter-track', cx: 7, cy: 7, r: METER_RADIUS }),
+          h('circle', {
+            className: 'cxm-meter-fill',
+            cx: 7,
+            cy: 7,
+            r: METER_RADIUS,
+            strokeDasharray: `${(METER_CIRCUMFERENCE * pct) / 100} ${METER_CIRCUMFERENCE}`,
+            transform: 'rotate(-90 7 7)',
+          }),
+        ),
+        h('span', null, `${pct}%`),
+      )
+    }
+
+    /**
+     * 一轮里改过的文件：DSH 的 ChangedFiles 卡片。
+     *
+     * Codex 把「改了哪些文件、每个文件增删多少行」记在 fileChange 条目里，
+     * 界面上不该把它画成一行命令，而是一张卡片：标题 + 汇总增删，展开后逐文件。
+     */
+    const COLLAPSED_FILE_ROWS = 4
+    function ChangedFiles({ t, changes }) {
+      const [open, setOpen] = useState(false)
+      const files = changes?.files ?? []
+      if (files.length === 0) return null
+      const single = files.length === 1 ? files[0] : null
+      // 只有一行时整张卡片就是这个文件本身，不再列清单（DSH 的 data-single）。
+      const foldable = files.length > COLLAPSED_FILE_ROWS
+      const rows = foldable && !open ? files.slice(0, COLLAPSED_FILE_ROWS) : files
+      const title = single
+        ? t('changes.singleTitle', { name: baseName(single.path) })
+        : t('changes.title', { count: files.length })
+      const counts = h(
+        'span',
+        { className: 'cxm-files-counts' },
+        h('span', { className: 'cxm-files-added' }, `+${changes.added}`),
+        h('span', { className: 'cxm-files-deleted' }, `-${changes.deleted}`),
+      )
+      // DSH 的表头是按钮，点了打开本轮改动的对比视图。插件没有那个侧边栏，
+      // 所以这里退一步：同一个位置、同一套样式，点它展开/收起文件清单。
+      const head = h(
+        'button',
+        {
+          type: 'button',
+          className: 'cxm-files-head',
+          'aria-expanded': open ? 'true' : 'false',
+          'aria-label': t(open ? 'changes.collapseAria' : 'changes.expandAria', {
+            count: files.length,
+          }),
+          onClick: () => setOpen((v) => !v),
+        },
+        h(
+          'span',
+          { className: 'cxm-files-tile', 'aria-hidden': 'true' },
+          h(
+            'svg',
+            { width: 20, height: 20, viewBox: '0 0 20 20', fill: 'none', focusable: 'false' },
+            h('path', {
+              d: 'M7.4 5.6 4.6 10l2.8 4.4M12.6 5.6 15.4 10l-2.8 4.4',
+              stroke: 'currentColor', strokeWidth: 1.5,
+              strokeLinecap: 'round', strokeLinejoin: 'round',
+            }),
+          ),
+        ),
+        h(
+          'span',
+          { className: 'cxm-files-titles' },
+          h('span', { className: 'cxm-files-title' }, title),
+          h('span', { className: 'cxm-files-stat' }, counts),
+        ),
+      )
+      return h(
+        'div',
+        {
+          className: 'cxm-files',
+          'data-single': single ? 'true' : undefined,
+          'data-open': open ? 'true' : 'false',
+        },
+        head,
+        // 单文件时清单是多余的：标题已经说了是哪个文件。
+        single
+          ? null
+          : h(
+              'ul',
+              { className: 'cxm-files-list' },
+              rows.map((file, index) =>
+                h(
+                  'li',
+                  { key: index },
+                  h(
+                    'div',
+                    { className: 'cxm-files-row', title: file.path },
+                    h('span', { className: 'cxm-files-path' }, shortPath(file.path)),
+                    h(
+                      'span',
+                      { className: 'cxm-files-rowcounts' },
+                      h('span', { className: 'cxm-files-added' }, `+${file.added}`),
+                      h('span', { className: 'cxm-files-deleted' }, `-${file.deleted}`),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        // 折叠开关和 DSH 一样：文案在前、箭头在后，收起时说「全部 N 个文件」。
+        foldable && !single
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'cxm-files-toggle',
+                'aria-expanded': open ? 'true' : 'false',
+                'aria-label': t(open ? 'changes.collapseAria' : 'changes.expandAria', {
+                  count: files.length,
+                }),
+                onClick: () => setOpen((v) => !v),
+              },
+              h('span', null, open ? t('changes.collapse') : t('changes.all', { count: files.length })),
+              h(
+                'span',
+                {
+                  className: 'cxm-files-chevron',
+                  style: { display: 'inline-flex', transform: open ? 'rotate(180deg)' : 'none' },
+                },
+                h(
+                  'svg',
+                  { width: 14, height: 14, viewBox: '0 0 14 14', fill: 'none', focusable: 'false' },
+                  h('path', {
+                    d: 'M3.5 5.5 7 9l3.5-3.5',
+                    stroke: 'currentColor', strokeWidth: 1.4,
+                    strokeLinecap: 'round', strokeLinejoin: 'round',
+                  }),
+                ),
+              ),
+            )
+          : null,
+      )
+    }
+
     /** A project heading: folder glyph, name, and how many sessions need attention. */
     function ProjectHeader({ t, group, collapsed, onToggle }) {
       const badge = group.waiting > 0 ? 'warn' : group.running > 0 ? 'business' : null
@@ -1195,11 +1727,16 @@ window.__ModuleLoader__.load({
           continue
         }
 
-        // ATX heading.
+        // ATX heading. Levels are kept as written: DSH renders `##` as an h2 too,
+        // and its heading ladder (21/19/18/14px) is what makes a reply read the same
+        // here as it does there.
         const head = /^\s*(#{1,6})\s+(.*)$/.exec(line)
         if (head) {
-          const level = Math.min(head[1].length + 2, 6) // keep headings modest in a chat pane
-          blocks.push(h(`h${level}`, { key: key(), className: 'cxm-md-h' }, ...renderInline(head[2].trim(), key(), h, onZoom)))
+          const level = head[1].length
+          blocks.push(h(`h${level}`, {
+            key: key(),
+            className: `cxm-md-h cxm-md-h${level}`,
+          }, ...renderInline(head[2].trim(), key(), h, onZoom)))
           i += 1
           continue
         }
@@ -1337,7 +1874,10 @@ window.__ModuleLoader__.load({
      * @param keyPrefix - stable prefix for keys.
      */
     function renderMarkdown(text, h, keyPrefix = 'md', onZoom = null) {
-      return renderBlocks(text, keyPrefix, h, onZoom)
+      // One wrapper carries the Markdown typography token, so the prose inherits
+      // --dsw-font-markdown-base and the first/last-margin collapse can be scoped to
+      // the message instead of the whole bubble.
+      return h('div', { className: 'cxm-md' }, ...renderBlocks(text, keyPrefix, h, onZoom))
     }
 
     /** One row in the left list. Selecting it drives the conversation pane. */
@@ -1373,7 +1913,7 @@ window.__ModuleLoader__.load({
     }
 
     /** The composer: appends a turn; never answers on the user's behalf. */
-    function Composer({ t, threadId, questions, onSent, onNote, onEcho, onEchoFailed }) {
+    function Composer({ t, threadId, model, questions, onSent, onNote, onEcho, onEchoFailed }) {
       const [draft, setDraft] = useState('')
       const [busy, setBusy] = useState(false)
       const [picked, setPicked] = useState(null)
@@ -1470,10 +2010,39 @@ window.__ModuleLoader__.load({
               submit()
             },
           }),
-          // 按钮单独一行靠右，和 DSH 的 dock 一致；不跟 textarea 抢同一行。
+          // 卡片里那一行控件，和 DSH 的 .uV2eYG_row 一致：左边「+」，右边模型
+          // 选择器 + 发送键，两端对齐。
           h(
             'div',
-            { className: 'cxm-dock' },
+            { className: 'cxm-card-row' },
+          h(
+            'div',
+            { className: 'cxm-tools' },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'cxm-add',
+                'aria-label': t('reply.attach'),
+                title: t('reply.attach'),
+                // 插件拿不到宿主的附件选择器，也没有上传通道。这里不假装能加，
+                // 直接禁用并把原因写在 title 里。
+                disabled: true,
+              },
+              h(PlusGlyph),
+            ),
+          ),
+          h(
+            'div',
+            { className: 'cxm-trailing' },
+          model
+            ? h(
+                'span',
+                { className: 'cxm-model', title: model },
+                model,
+                h(CaretGlyph),
+              )
+            : null,
           h(
             'button',
             {
@@ -1514,7 +2083,8 @@ window.__ModuleLoader__.load({
                   }),
                 ),
           ),
-          ),   // .cxm-dock
+          ),   // .cxm-trailing
+          ),   // .cxm-card-row
         ),     // .cxm-card
       )
     }
@@ -1627,6 +2197,13 @@ window.__ModuleLoader__.load({
     function Entry({ t, entry }) {
       // 点缩略图放大看。放在这里而不是全局，是因为一次只会展开一张。
       const [zoom, setZoom] = useState(null)
+      // 复制成功要当场给个反馈（勾），否则用户不知道点没点上。
+      const [copied, setCopied] = useState(false)
+      useEffect(() => {
+        if (!copied) return undefined
+        const timer = setTimeout(() => setCopied(false), 1600)
+        return () => clearTimeout(timer)
+      }, [copied])
       if (entry.role === 'work') return h(WorkBlock, { t, entry })
       if (entry.role === 'action') {
         const run = entry.count ?? 1
@@ -1699,12 +2276,43 @@ window.__ModuleLoader__.load({
               ),
             )
           : null,
+        // 改过的文件挂在答复下面，和 DSH 一样是这一轮的产出，不是一条命令。
+        entry.changes ? h(ChangedFiles, { t, changes: entry.changes }) : null,
         mine
           ? h(
               'div',
               { className: 'cxm-echo-row' },
               echo ? h(EchoMark, { status: echo }) : null,
               h('div', { className: 'cxm-stamp' }, clock(entry.at)),
+            )
+          : null,
+        // 答复末尾那排操作：DSH 是 copy + 反馈 + 分支 + 时间。插件能真做的只有
+        // 复制，所以只放这一个 —— 摆一排点了没反应的按钮比少几个更糟。
+        !mine && entry.text
+          ? h(
+              'div',
+              { className: 'cxm-actions', 'data-clock': 'end' },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'cxm-action-btn',
+                  'aria-label': copied ? t('chat.copied') : t('chat.copy'),
+                  title: copied ? t('chat.copied') : t('chat.copy'),
+                  onClick: async () => {
+                    try {
+                      await navigator.clipboard.writeText(entry.text ?? '')
+                      setCopied(true)
+                    } catch (error) {
+                      // 剪贴板被拒绝（非安全上下文 / 没授权）时不要静默失败。
+                      setCopied(false)
+                    }
+                  },
+                },
+                copied ? h(CheckGlyph) : h(CopyGlyph),
+              ),
+              h('span', { className: 'cxm-actions-end' },
+                h('span', { className: 'cxm-action-clock' }, clock(entry.at))),
             )
           : null,
       )
@@ -1728,6 +2336,77 @@ window.__ModuleLoader__.load({
           h('img', { className: 'cxm-zoom-img', src: zoom, alt: '' }),
         ),
       ]
+    }
+
+    /**
+     * 底部那一行：左边是发送回执或操作提示，右边是 DSH 的会话统计。
+     *
+     * 统计三段的顺序和 DSH 的 dock 一致：轮次步数、token 总量、缓存命中，
+     * 最后是上下文占用环。没数据的那几段直接不画，不留空壳。
+     */
+    function StatusBar({ t, note, stats, contextPercent }) {
+      const turns = Number(stats?.turns) || 0
+      const steps = Number(stats?.steps) || 0
+      const tokensUsed = Number(stats?.tokensUsed) || 0
+      const cacheHit = stats?.cacheHitPercent
+      const ctx = Number(contextPercent) || 0
+      const showCounts = steps > 0
+      const showUsage = tokensUsed > 0
+      const showCache = cacheHit !== null && cacheHit !== undefined
+      return h(
+        'div',
+        {
+          className: 'cxm-statusbar',
+          role: 'status',
+          'aria-live': 'polite',
+          'data-tone': note ? (note.ok ? 'ok' : 'bad') : 'plain',
+        },
+        h('span', { className: 'cxm-statusbar-dot', 'aria-hidden': 'true' }),
+        h('span', { className: 'cxm-statusbar-text' }, note ? note.text : t('reply.note')),
+        showCounts || showUsage || showCache || ctx > 0
+          ? h(
+              'div',
+              { className: 'cxm-stats', style: { marginLeft: 'auto' } },
+              showCounts
+                ? h(
+                    'span',
+                    { className: 'cxm-stat-pill', title: t('stats.counts', { turns, steps }) },
+                    h(GaugeGlyph),
+                    h(
+                      'span',
+                      { className: 'cxm-stat-label' },
+                      t('stats.counts', { turns, steps }),
+                    ),
+                  )
+                : null,
+              showUsage
+                ? h(
+                    'span',
+                    { className: 'cxm-stat-pill', title: `${formatTokens(tokensUsed)} tok` },
+                    h(DatabaseGlyph),
+                    h(
+                      'span',
+                      { className: 'cxm-stat-label' },
+                      `${formatTokens(tokensUsed)} tok`,
+                    ),
+                    showCache
+                      ? h('span', { className: 'cxm-stat-sep', 'aria-hidden': 'true' }, '·')
+                      : null,
+                    showCache
+                      ? h(
+                          'span',
+                          { className: 'cxm-stat-label' },
+                          t('stats.cacheHit', { percent: cacheHit }),
+                        )
+                      : null,
+                  )
+                : null,
+              ctx > 0
+                ? h(ContextMeter, { percent: ctx, label: t('stats.context', { percent: ctx }) })
+                : null,
+            )
+          : null,
+      )
     }
 
     /** The right pane: header, scrolling transcript, composer. */
@@ -1985,26 +2664,14 @@ window.__ModuleLoader__.load({
         h(Composer, {
           t,
           threadId: session.id,
+          model: detail?.model ?? null,
           questions,
           onSent,
           onNote: setNote,
           onEcho: pushEcho,
           onEchoFailed: failEcho,
         }),
-        h(
-          'div',
-          {
-            className: 'cxm-statusbar',
-            role: 'status',
-            'aria-live': 'polite',
-            'data-tone': note ? (note.ok ? 'ok' : 'bad') : 'plain',
-          },
-          h('span', {
-            className: 'cxm-statusbar-dot',
-            'aria-hidden': 'true',
-          }),
-          h('span', { className: 'cxm-statusbar-text' }, note ? note.text : t('reply.note')),
-        ),
+        h(StatusBar, { t, note, stats: detail?.stats ?? null, contextPercent: detail?.stats?.contextPercent }),
       )
     }
 

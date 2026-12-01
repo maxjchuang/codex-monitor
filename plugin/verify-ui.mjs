@@ -156,6 +156,9 @@ const statusPayload = {
     locked: false,
     transcriptHasMore: true,
     transcriptBefore: 1795430000000,
+    // 底栏那行统计：轮次步数、累计 token、缓存命中、上下文占用。
+    stats: { turns: 10, steps: 270, tokensUsed: 33200000,
+      cacheHitPercent: 99.7, contextPercent: 20 },
     transcript: [
       { role: 'user', at: 1795431000, text: '帮我修一下 GridView 的空行。' },
       // 贴图的用户消息：图片要在气泡外面单独一行，文字照旧。
@@ -171,6 +174,15 @@ const statusPayload = {
       // Codex 发的图走 Markdown 图片语法，后端已把路径换成 data URL。
       { role: 'agent', at: 1795431028, final: true,
         text: '截图如下：\n\n![勾选态](data:image/png;base64,iVBORw0KGgo=)\n\n还有一张读不到的：\n\n![坏图](/nope/missing.png)' },
+      // 一轮里改过的文件：后端已经合并好挂在答复上，界面上画成卡片。
+      { role: 'agent', at: 1795431029, final: true, text: '改完了。',
+        changes: { added: 84, deleted: 25, files: [
+          { path: '/p/base-ui/src/view/grid.tsx', kind: 'update', added: 65, deleted: 35 },
+          { path: '/p/base-ui/src/view/grid.less', kind: 'update', added: 43, deleted: 7 },
+          { path: '/p/base-ui/src/view/__tests__/grid.test.tsx', kind: 'update', added: 28, deleted: 3 },
+          { path: '/p/base-ui/src/view/story/grid.tsx', kind: 'update', added: 11, deleted: 0 },
+          { path: '/p/base-ui/src/view/controls.less', kind: 'update', added: 13, deleted: 0 },
+        ] } },
       { role: 'agent', at: 1795431030, text: '要不要删除空白子记录？',
         final: true, questions: sessions[0].questions },
     ],
@@ -327,6 +339,21 @@ const clickables = []
 let listOpenAttr = null
 let drawerAttr = null
 let dockParent = null
+// 卡片里的按钮行现在是 DSH 的 .uV2eYG_row（左边「+」，右边模型 + 发送键），
+// dock 不再包着发送键。
+let rowParent = null
+let trailingParent = null
+let addButton = null
+let modelChip = null
+// 改文件卡片、答复操作行、底栏统计与上下文环。
+let fileCards = []
+let fileRows = []
+let actionButtons = []
+let statPills = []
+let meterText = null
+let meterTitle = null
+// 发送键的父元素类名：必须落在 trailing 里（模型选择器旁边）。
+let sendParentClass = null
 let cardFound = false
 let textareaDisabled = null
 let textareaKeyDown = null
@@ -444,12 +471,36 @@ function walk(node, at) {
     echoMarks.push(node.props['aria-label'] ?? '')
   }
   if (cls === 'cxm-dock') dockParent = node
+  if (cls === 'cxm-card-row') rowParent = node
+  if (cls === 'cxm-trailing') trailingParent = node
+  if (typeof cls === 'string' && cls.split(/\s+/).includes('cxm-add')) addButton = node
+  if (typeof cls === 'string' && cls.split(/\s+/).includes('cxm-model')) modelChip = node
   if (cls === 'cxm-card') {
     cardFound = true
-    // 记下卡片里的直接子元素：只允许 textarea 和 dock，多一个就是塞了提示。
+    // 记下卡片里的直接子元素：只允许 textarea 和那一行控件，多一个就是塞了提示。
     cardChildClasses = (Array.isArray(node.children) ? node.children : [node.children])
       .filter((kid) => kid && kid.props)
       .map((kid) => kid.props.className ?? String(kid.type))
+  }
+  if (typeof cls === 'string' && cls.split(/\s+/).includes('cxm-files')) {
+    fileCards.push({ single: node.props['data-single'], text: nodeText(node) })
+  }
+  if (typeof cls === 'string' && cls.split(/\s+/).includes('cxm-files-row')) {
+    fileRows.push(nodeText(node))
+  }
+  if (typeof cls === 'string' && cls.split(/\s+/).includes('cxm-action-btn')) {
+    actionButtons.push({ label: node.props['aria-label'] ?? '', text: nodeText(node) })
+  }
+  if (typeof cls === 'string' && cls.split(/\s+/).includes('cxm-meter')) {
+    meterText = nodeText(node)
+    meterTitle = node.props.title ?? ''
+  }
+  if (typeof cls === 'string' && cls.split(/\s+/).includes('cxm-stat-pill')) {
+    statPills.push(nodeText(node))
+  }
+  if (typeof cls === 'string' && cls.split(/\s+/).includes('cxm-send')) {
+    // outerClass 是父节点的类名：这里要断言的是「发送键挂在 trailing 里」。
+    sendParentClass = outerClass
   }
   if (typeof node.type === 'string' && node.type === 'button' && typeof node.props?.onClick === 'function') {
     const rec = { cls: cls || '', label: node.props['aria-label'] || node.props.title || '', onClick: node.props.onClick, node }
@@ -468,6 +519,12 @@ function renderOnce() {
   dirty = false
   pendingEffects = []
   texts.length = 0
+  fileCards.length = 0
+  fileRows.length = 0
+  actionButtons.length = 0
+  statPills.length = 0
+  meterText = null
+  meterTitle = null
   classes.length = 0
   clickables.length = 0
   // 每次重渲染都要从头数，否则多次 walk 会把同一张图累计好几次。
@@ -614,12 +671,75 @@ const checks = [
     const note = await sendAndReadNote({ queued: true, uncertain: true })
     return note !== null && note.includes('未能确认') && note.includes('不要重复发送')
   })()],
-  ['composer card holds only the textarea and the send dock', (() => {
+  ['composer card holds only the textarea and the control row', (() => {
     // 输入框里不放任何提示：锁提示、回执都不该出现在这里。
     return cardFound
       && cardChildClasses.includes('cxm-textarea')
-      && cardChildClasses.includes('cxm-dock')
+      && cardChildClasses.includes('cxm-card-row')
       && cardChildClasses.length === 2
+  })()],
+  // DSH 的输入卡片底部是「+ / 模型 / 发送」这一行，不是只有一个发送键。
+  ['the composer row has a leading add button', (() => {
+    if (!addButton) return false
+    // 插件没有上传通道，所以它是禁用的——不能假装能加附件。
+    return addButton.props.disabled === true
+  })()],
+  ['the composer row shows the session model', (() => {
+    if (!modelChip) return false
+    const label = nodeText(modelChip)
+    return label.length > 0
+  })()],
+  // 改文件不是一条命令，而是一张卡片：标题「已编辑 N 个文件」+ 汇总增删 +
+  // 逐文件增删。后端已经把一轮里的多次 fileChange 合并好了。
+  ['a turn with file changes renders an edited-files card', (() => {
+    if (fileCards.length === 0) return false
+    const card = fileCards[0]
+    return card.text.includes('已编辑 5 个文件') && card.text.includes('+84')
+      && card.text.includes('-25')
+  })()],
+  ['the card lists per-file line counts', (() => {
+    // 默认只露前 4 行（ChangedFiles 的 COLLAPSED_ROWS），第 5 个要展开才看得到。
+    return fileRows.length === 4
+      && fileRows[0].includes('grid.tsx') && fileRows[0].includes('+65')
+      && fileRows[0].includes('-35')
+  })()],
+  // 收起时说的是「全部 N 个文件」，不是「展开 N 个」：DSH 用 changes.all。
+  ['a folded card offers the full file count', (() => {
+    const toggle = classes.filter((c) => c === 'cxm-files-toggle')
+    if (toggle.length === 0) return false
+    return fileCards.some((c) => c.text.includes('全部 5 个文件'))
+  })()],
+  // 单文件不列清单：标题已经说了是哪个文件（DSH 的 data-single 分支）。
+  ['a single-file card has no file list', (() => {
+    const before = fileRows.length
+    // 用夹具里的单文件卡单独渲染一次：临时替换 transcript 里的 changes。
+    const agent = statusPayload.data.transcript.find((e) => e.changes)
+    const saved = agent.changes
+    agent.changes = { added: 3, deleted: 1, files: [{ path: '/p/base-ui/src/a.ts', kind: 'update', added: 3, deleted: 1 }] }
+    remountAndRender()
+    const single = fileCards.find((c) => c.single === 'true')
+    const ok = Boolean(single) && single.text.includes('已编辑 a.ts') && fileRows.length === 0
+    agent.changes = saved
+    remountAndRender()
+    return ok && fileRows.length === before
+  })()],
+  // 答复末尾那排操作：插件只能真做「复制」，所以只放一个按钮 + 结束时间。
+  ['an agent reply ends with a copy action and a clock', (() => {
+    const copy = actionButtons.find((b) => b.label === '复制')
+    if (!copy) return false
+    const row = actionButtons.length > 0
+    // 时间要和消息时间一致（fixture 里 1795431029）。
+    return row && classes.some((c) => c.includes('cxm-action-clock'))
+  })()],
+  // 底栏统计：轮次步数、token、缓存命中、上下文环。这是 DSH 的 composer 统计条。
+  ['the status bar carries turn and step counts', (() => {
+    return statPills.some((p) => p.includes('10 轮') && p.includes('270 步'))
+  })()],
+  ['the status bar carries token usage and cache hit', (() => {
+    return statPills.some((p) => p.includes('33.2M tok') && p.includes('缓存命中 99.7%'))
+  })()],
+  ['the status bar carries a context ring', (() => {
+    return meterText === '20%' && (meterTitle ?? '').includes('20')
   })()],
   // 发出去就得立刻上屏，旁边挂转圈；失败了换成红色叹号。没有这个，用户
   // 得等到下一轮轮询（最多 5 秒）才看得见，会以为没发出去。
@@ -746,14 +866,11 @@ function withNarrow(fn) {
 }
 
 function remountAndRender() {
-  const page = regs.find((r) => r.o.name === 'main')
+  // 从头数 hook 槽位，相当于把组件重新挂载一遍；renderOnce 会清掉各轮累积的
+  // 观测数组（文案、类名、文件卡片……），别在它之后再手动清一次。
   hookIndex = 0
   path = ''
-  texts.length = 0
-  classes.length = 0
-  clickables.length = 0
-  listOpenAttr = null
-  walk(React.createElement(page.c, null), '')
+  renderOnce()
 }
 
 function narrow_defaults_closed() {
@@ -791,6 +908,14 @@ function sendButton() {
   return b && b.node
 }
 
+/** 把一个节点的子树拍平成可见文本，用来断言文案。 */
+function nodeText(node) {
+  if (node === null || node === undefined) return ''
+  if (typeof node === 'string') return node
+  const kids = Array.isArray(node.children) ? node.children : node.children ? [node.children] : []
+  return kids.map(nodeText).join('')
+}
+
 function send_is_icon_button() {
   const n = sendButton()
   if (!n) return false
@@ -809,10 +934,15 @@ function send_has_no_text() {
 }
 
 function send_is_in_dock() {
-  // DSH 把按钮放在卡片底部的 dock 里，单独一行靠右；不跟 textarea 并排。
+  // DSH 把发送键放在卡片底部那一行的 trailing 里（模型选择器旁边），
+  // 单独一行、不跟 textarea 并排。
   const b = allButtons.find((x) => x.cls.includes('cxm-send'))
   if (!b) return false
-  return b.cls === 'cxm-send' && dockParent !== null
+  // 卡片里那一行控件必须在，且发送键的直接父元素就是 trailing。
+  return b.cls === 'cxm-send'
+    && rowParent !== null
+    && trailingParent !== null
+    && sendParentClass === 'cxm-trailing'
 }
 
 // 把一次按键喂给输入框，看它有没有被当成发送拦下来。

@@ -47,7 +47,8 @@ function mdToHtml(text) {
     if (t === 'div') return `<div${cls}>${inner}</div>`
     return `<${t}${cls}>${inner}</${t}>`
   }
-  return (renderMarkdown(text, nodeH) ?? []).map(toHtml).join('')
+  // renderMarkdown 现在返回一个 .cxm-md 包裹节点（不是节点数组），直接拍平。
+  return toHtml(renderMarkdown(text, nodeH, 'agent', () => {}))
 }
 
 // Light-theme values, copied from dsh-client-ui-theme so the preview is faithful.
@@ -317,6 +318,26 @@ body{margin:0;background:var(--dsw-alias-bg-base)}
         </div>
         <div class="cxm-msg" data-role="agent">
           <div class="cxm-bubble">${mdToHtml(agent1)}</div>
+          <div class="cxm-files" data-open="false">
+            <button class="cxm-files-head" aria-expanded="false">
+              <span class="cxm-files-tile" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" focusable="false"><path d="M7.4 5.6 4.6 10l2.8 4.4M12.6 5.6 15.4 10l-2.8 4.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+              <span class="cxm-files-titles">
+                <span class="cxm-files-title">已编辑 4 个文件</span>
+                <span class="cxm-files-stat"><span class="cxm-files-counts"><span class="cxm-files-added">+84</span><span class="cxm-files-deleted">-25</span></span></span>
+              </span>
+            </button>
+            <ul class="cxm-files-list">
+              <li><div class="cxm-files-row"><span class="cxm-files-path">…/view/grid.tsx</span><span class="cxm-files-rowcounts"><span class="cxm-files-added">+65</span><span class="cxm-files-deleted">-35</span></span></div></li>
+              <li><div class="cxm-files-row"><span class="cxm-files-path">…/view/grid.less</span><span class="cxm-files-rowcounts"><span class="cxm-files-added">+43</span><span class="cxm-files-deleted">-7</span></span></div></li>
+              <li><div class="cxm-files-row"><span class="cxm-files-path">…/__tests__/grid.test.tsx</span><span class="cxm-files-rowcounts"><span class="cxm-files-added">+28</span><span class="cxm-files-deleted">-3</span></span></div></li>
+              <li><div class="cxm-files-row"><span class="cxm-files-path">…/story/grid.tsx</span><span class="cxm-files-rowcounts"><span class="cxm-files-added">+11</span><span class="cxm-files-deleted">-0</span></span></div></li>
+            </ul>
+            <button class="cxm-files-toggle" aria-expanded="false"><span>全部 5 个文件</span><span class="cxm-files-chevron" style="display:inline-flex"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" focusable="false"><path d="M3.5 5.5 7 9l3.5-3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>
+          </div>
+          <div class="cxm-actions" data-clock="end">
+            <button class="cxm-action-btn" aria-label="复制" title="复制"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6" stroke="currentColor" stroke-width="1.3"/><path d="M10.5 5.5v-1a1.6 1.6 0 0 0-1.6-1.6H4a1.6 1.6 0 0 0-1.6 1.6v5.4A1.6 1.6 0 0 0 4 11.5h1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>
+            <span class="cxm-actions-end"><span class="cxm-action-clock">18:52</span></span>
+          </div>
         </div>
         <div class="cxm-msg" data-role="user">
           <div class="cxm-bubble">删掉吧，保留正式记录就行。</div>
@@ -341,12 +362,18 @@ body{margin:0;background:var(--dsw-alias-bg-base)}
         <button class="cxm-opt" disabled>保留测试记录</button>
       </div>
         <div class="cxm-card">
-        <textarea class="cxm-textarea" rows="1" placeholder="给这个 Codex 会话发消息…"></textarea>
-        <div class="cxm-dock">
+        <textarea class="cxm-textarea" rows="1" placeholder="发消息或创建任务，/ 调用指令，@ 文件或对话"></textarea>
+        <div class="cxm-card-row">
+          <div class="cxm-tools">
+            <button class="cxm-add" disabled aria-label="附件" title="附件"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false"><path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+          </div>
+          <div class="cxm-trailing">
+            <span class="cxm-model" title="gpt-5-codex">gpt-5-codex<svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true" focusable="false"><path d="M3 4.5 6 7.5l3-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
           <button class="cxm-send" disabled aria-label="发送消息" title="发送消息"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8.3125 0.980183C8.66767 1.0531 8.97902 1.20418 9.2627 1.43233C9.48724 1.61297 9.73029 1.85793 9.97949 2.10714L14.707 6.83468L13.293 8.24874L9 3.95577V15.0417H7V3.95577L2.70703 8.24874L1.29297 6.83468L6.02051 2.10714C6.26971 1.85793 6.51277 1.61297 6.7373 1.43233C6.97662 1.23986 7.28445 1.04402 7.6875 0.980183C7.8973 0.947006 8.1031 0.95516 8.3125 0.980183Z" fill="currentColor"/></svg></button>
+          </div>
         </div>
       </div>
-      <div class="cxm-statusbar" role="status" data-tone="${variant === 'queued' ? 'ok' : 'plain'}"><span class="cxm-statusbar-dot" aria-hidden="true"></span><span class="cxm-statusbar-text">${variant === 'queued' ? '这条消息排队中，将在下一轮发出。' : 'Enter 发送，Shift+Enter 换行。追加为新的一轮，不打断正在跑的任务。'}</span></div>
+      <div class="cxm-statusbar" role="status" data-tone="${variant === 'queued' ? 'ok' : 'plain'}"><span class="cxm-statusbar-dot" aria-hidden="true"></span><span class="cxm-statusbar-text">${variant === 'queued' ? '这条消息排队中，将在下一轮发出。' : 'Enter 发送，Shift+Enter 换行。追加为新的一轮，不打断正在跑的任务。'}</span><div class="cxm-stats" style="margin-left:auto"><span class="cxm-stat-pill" title="10 轮 270 步"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false"><circle cx="8" cy="8.5" r="5.3" stroke="currentColor" stroke-width="1.3"/><path d="M8 5.5v3.2l2 1.3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M6.4 1.6h3.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span class="cxm-stat-label">10 轮 270 步</span></span><span class="cxm-stat-pill" title="33.2M tok"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false"><ellipse cx="8" cy="4" rx="5" ry="2" stroke="currentColor" stroke-width="1.3"/><path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M3 8c0 1.1 2.2 2 5 2s5-.9 5-2" stroke="currentColor" stroke-width="1.3"/></svg><span class="cxm-stat-label">33.2M tok</span><span class="cxm-stat-sep" aria-hidden="true">·</span><span class="cxm-stat-label">缓存命中 99.7%</span></span><span class="cxm-meter" title="上下文占用 20%"><svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true" focusable="false"><circle class="cxm-meter-track" cx="7" cy="7" r="5.5"/><circle class="cxm-meter-fill" cx="7" cy="7" r="5.5" stroke-dasharray="6.9115 34.5575" transform="rotate(-90 7 7)"/></svg><span>20%</span></span></div></div>
     </div>
   </div>
 </div>`

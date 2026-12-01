@@ -1631,5 +1631,375 @@ class TranscriptTrimmingTest(unittest.TestCase):
         self.assertEqual(c.trim_transcript([], 10), [])
 
 
+class FileChangeStatsTest(unittest.TestCase):
+    """改文件那条动作要能画成卡片，得先数出每个文件 +几行 -几行。
+
+    Codex 给的 diff 有两种完全不同的形状，这里必须分开处理：
+    update 是只带 hunk 的 unified diff（行首 +/- 才算改动），
+    add/delete 的 diff 是整份文件正文，没有 +/- 前缀，整份都算增或删。
+    """
+
+    def test_update_counts_only_prefixed_lines(self):
+        diff = "@@ -49,2 +49,4 @@\n context\n-old\n+new\n+extra\n context2"
+        self.assertEqual(c.file_diff_stats("update", diff), (2, 1))
+
+    def test_update_ignores_file_headers(self):
+        """---/+++ 是文件名，不是改动行，数进去就会多算两行。"""
+        diff = "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n+b"
+        self.assertEqual(c.file_diff_stats("update", diff), (1, 1))
+
+    def test_add_counts_the_whole_file(self):
+        self.assertEqual(c.file_diff_stats("add", "line1\nline2\nline3"), (3, 0))
+
+    def test_delete_counts_the_whole_file(self):
+        self.assertEqual(c.file_diff_stats("delete", "line1\nline2"), (0, 2))
+
+    def test_empty_diff_counts_zero(self):
+        self.assertEqual(c.file_diff_stats("update", ""), (0, 0))
+        self.assertEqual(c.file_diff_stats("add", None), (0, 0))
+
+    def test_summary_splits_per_file_and_totals(self):
+        payload = {"changes": [
+            {"path": "/a/b.py", "kind": {"type": "update"}, "diff": "@@ -1 +1 @@\n-x\n+y"},
+            {"path": "/a/c.ts", "kind": {"type": "add"}, "diff": "p\nq"},
+            {"path": "/a/d.md", "kind": {"type": "delete"}, "diff": "z"},
+        ]}
+        got = c.file_change_summary(payload)
+        self.assertEqual([f["path"] for f in got["files"]], ["/a/b.py", "/a/c.ts", "/a/d.md"])
+        self.assertEqual([f["kind"] for f in got["files"]], ["update", "add", "delete"])
+        self.assertEqual(got["added"], 3)
+        self.assertEqual(got["deleted"], 2)
+
+    def test_kind_may_arrive_as_a_bare_string(self):
+        """kind 通常是 {"type": "add"}，但别假设它一定是对象。"""
+        got = c.file_change_summary({"changes": [
+            {"path": "/a/e.py", "kind": "add", "diff": "one\ntwo"},
+        ]})
+        self.assertEqual(got["files"][0]["kind"], "add")
+        self.assertEqual(got["added"], 2)
+
+    def test_malformed_changes_are_skipped(self):
+        got = c.file_change_summary({"changes": [
+            None, {"path": ""}, {"path": "/a/ok.py", "kind": {"type": "add"}, "diff": "x"},
+        ]})
+        self.assertEqual([f["path"] for f in got["files"]], ["/a/ok.py"])
+        self.assertEqual(got["added"], 1)
+
+
+class FileChangeInTranscriptTest(TempDbs):
+    """卡片数据必须真的挂到 transcript 的那条 action 上，前端才拿得到。"""
+
+    @staticmethod
+    def _actions(tid):
+        """动作会被收进 work 块，得钻进去取。"""
+        out = []
+        for entry in c.transcript(tid, 20)["entries"]:
+            if entry["role"] == "work":
+                out.extend(e for e in entry["entries"] if e["role"] == "action")
+            elif entry["role"] == "action":
+                out.append(entry)
+        return out
+
+    def test_file_change_entry_carries_structured_changes(self):
+        tid = "01a2dddd-0000-7000-8000-000000000001"
+        self.add_item(tid, "userMessage", {"content": [{"type": "text", "text": "改一下"}]}, 1000)
+        self.add_item(tid, "fileChange", {"status": "completed", "changes": [
+            {"path": "/a/b.py", "kind": {"type": "update"}, "diff": "@@ -1,2 +1,3 @@\n-a\n-b\n+c\n+d\n+e"},
+        ]}, 1010)
+        self.add_turn(tid, "completed", started_at=0, duration_ms=900)
+        entry = self._actions(tid)[0]
+        self.assertEqual(entry["label"], "改文件")
+        self.assertEqual(entry["changes"]["added"], 3)
+        self.assertEqual(entry["changes"]["deleted"], 2)
+        self.assertEqual(entry["changes"]["files"][0]["path"], "/a/b.py")
+
+    def test_other_actions_do_not_get_a_changes_field(self):
+        """只有 fileChange 带结构；命令之类的多带一个空壳会让前端误判成卡片。"""
+        tid = "01a2dddd-0000-7000-8000-000000000002"
+        self.add_item(tid, "userMessage", {"content": [{"type": "text", "text": "跑一下"}]}, 1000)
+        self.add_item(tid, "commandExecution", {"command": "/bin/zsh -lc 'ls'"}, 1010)
+        self.add_turn(tid, "completed", started_at=0, duration_ms=900)
+        entry = self._actions(tid)[0]
+        self.assertNotIn("changes", entry)
+
+
+class TurnChangesTest(TempDbs):
+    """一轮里改过的文件要合成一张卡片，挂在答复（或过程块）上。"""
+
+    def _card(self, tid):
+        for entry in c.transcript(tid, 20)["entries"]:
+            if entry.get("changes"):
+                return entry
+        return None
+
+    def test_multiple_file_changes_merge_into_one_card(self):
+        tid = "01a2eeee-0000-7000-8000-000000000001"
+        self.add_item(tid, "userMessage", {"content": [{"type": "text", "text": "改两个"}]}, 1000)
+        self.add_item(tid, "fileChange", {"status": "completed", "changes": [
+            {"path": "/a/one.py", "kind": {"type": "update"}, "diff": "@@ -1,1 +1,2 @@\n-a\n+b\n+c"},
+        ]}, 1010)
+        self.add_item(tid, "fileChange", {"status": "completed", "changes": [
+            {"path": "/a/two.py", "kind": {"type": "add"}, "diff": "x\ny\n"},
+        ]}, 1020)
+        self.add_item(tid, "agentMessage", {"phase": "final_answer", "text": "改完了"}, 1030)
+        self.add_turn(tid, "completed", started_at=0, duration_ms=900)
+        card = self._card(tid)
+        self.assertIsNotNone(card)
+        # 卡片挂在答复上，不在过程块上——用户读到的顺序是「改完了，顺手改了 2 个文件」。
+        self.assertEqual(card["role"], "agent")
+        self.assertEqual(len(card["changes"]["files"]), 2)
+        self.assertEqual(card["changes"]["added"], 4)  # 2 行新增 + 新文件 2 行
+        self.assertEqual(card["changes"]["deleted"], 1)
+
+    def test_same_path_edited_twice_is_one_row(self):
+        tid = "01a2eeee-0000-7000-8000-000000000002"
+        self.add_item(tid, "userMessage", {"content": [{"type": "text", "text": "再改一次"}]}, 1000)
+        for at in (1010, 1020):
+            self.add_item(tid, "fileChange", {"status": "completed", "changes": [
+                {"path": "/a/one.py", "kind": {"type": "update"}, "diff": "@@ -1,1 +1,2 @@\n-a\n+b\n+c"},
+            ]}, at)
+        self.add_item(tid, "agentMessage", {"phase": "final_answer", "text": "好了"}, 1030)
+        self.add_turn(tid, "completed", started_at=0, duration_ms=900)
+        files = self._card(tid)["changes"]["files"]
+        self.assertEqual(len(files), 1)
+        self.assertEqual(files[0]["added"], 4)
+        self.assertEqual(files[0]["deleted"], 2)
+
+    def test_running_turn_hangs_the_card_on_the_work_block(self):
+        """还没答复的那一轮没有 final 可挂，卡片得跟着过程块走，否则就丢了。"""
+        tid = "01a2eeee-0000-7000-8000-000000000003"
+        self.add_item(tid, "userMessage", {"content": [{"type": "text", "text": "开始改"}]}, 1000)
+        self.add_item(tid, "fileChange", {"status": "completed", "changes": [
+            {"path": "/a/one.py", "kind": {"type": "update"}, "diff": "@@ -1,1 +1,1 @@\n-a\n+b"},
+        ]}, 1010)
+        card = self._card(tid)
+        self.assertIsNotNone(card)
+        self.assertEqual(card["role"], "work")
+        self.assertEqual(card["changes"]["added"], 1)
+
+    def test_merge_counts_add_then_update_as_add(self):
+        merged = c.merge_file_changes([
+            {"files": [{"path": "/a/x.py", "kind": "update", "added": 1, "deleted": 0}]},
+            {"files": [{"path": "/a/x.py", "kind": "add", "added": 2, "deleted": 0}]},
+        ])
+        self.assertEqual(merged["files"][0]["kind"], "add")
+        self.assertEqual(merged["added"], 3)
+
+
+class RolloutUsageTest(TempDbs):
+    """底栏的上下文占用和缓存命中只能从 rollout 尾部那条 token_count 算。"""
+
+    @staticmethod
+    def _write_rollout(directory, records):
+        path = os.path.join(directory, "rollout.jsonl")
+        with open(path, "w", encoding="utf-8") as handle:
+            for record in records:
+                handle.write(json.dumps(record) + "\n")
+        return path
+
+    @staticmethod
+    def _token_count(window, used, prompt, cached):
+        return {
+            "timestamp": "2026-11-26T01:32:00.000Z",
+            "type": "event_msg",
+            "payload": {
+                "type": "token_count",
+                "info": {
+                    "total_token_usage": {"total_tokens": used},
+                    "last_token_usage": {
+                        "input_tokens": prompt,
+                        "cached_input_tokens": cached,
+                        "total_tokens": used,
+                    },
+                    "model_context_window": window,
+                },
+            },
+        }
+
+    def test_context_percent_and_cache_hit_are_computed(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = self._write_rollout(d, [
+                {"timestamp": "2026-11-26T01:30:00.000Z", "payload": {"type": "task_started"}},
+                self._token_count(828400, 414200, 414000, 413000),
+            ])
+            got = c.rollout_usage(path)
+        self.assertEqual(got["contextWindow"], 828400)
+        self.assertEqual(got["contextPercent"], 50)
+        self.assertEqual(got["cacheHitPercent"], 99.8)
+
+    def test_the_newest_token_count_wins(self):
+        """末尾可能留着好几条，只能取最后那条，否则底栏永远显示旧数字。"""
+        with tempfile.TemporaryDirectory() as d:
+            path = self._write_rollout(d, [
+                self._token_count(828400, 100000, 100000, 100000),
+                self._token_count(828400, 800000, 800000, 400000),
+            ])
+            got = c.rollout_usage(path)
+        self.assertEqual(got["contextPercent"], 97)
+        self.assertEqual(got["cacheHitPercent"], 50.0)
+
+    def test_percent_is_capped_at_one_hundred(self):
+        """压缩前窗口会短暂超过标称值，别显示成 103%。"""
+        with tempfile.TemporaryDirectory() as d:
+            path = self._write_rollout(d, [self._token_count(1000, 1200, 1200, 1200)])
+            self.assertEqual(c.rollout_usage(path)["contextPercent"], 100)
+
+    def test_a_perfect_cache_hit_is_allowed_to_say_one_hundred(self):
+        self.assertEqual(c.cache_hit_percent(500, 500), 100)
+
+    def test_a_near_miss_never_rounds_up_to_one_hundred(self):
+        """99.96% 不能显示 100 —— 那会让人以为一次都没重算。"""
+        self.assertEqual(c.cache_hit_percent(9996, 10000), 99.9)
+
+    def test_zero_prompt_has_no_cache_rate(self):
+        self.assertIsNone(c.cache_hit_percent(0, 0))
+
+    def test_missing_or_broken_rollout_is_safe(self):
+        empty = {"contextPercent": None, "cacheHitPercent": None, "contextWindow": None}
+        self.assertEqual(c.rollout_usage(""), empty)
+        self.assertEqual(c.rollout_usage("/nope/rollout.jsonl"), empty)
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "rollout.jsonl")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("not json\n{}\n")
+            self.assertEqual(c.rollout_usage(path), empty)
+
+    def test_rollout_without_token_count_is_safe(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = self._write_rollout(d, [
+                {"timestamp": "2026-11-26T01:30:00.000Z", "payload": {"type": "task_started"}},
+            ])
+            self.assertIsNone(c.rollout_usage(path)["contextPercent"])
+
+
+class ThreadStatsTest(TempDbs):
+    """底栏「N 轮 M 步」的两个数：轮数来自 thread_turns，步数要排除用户消息和推理。"""
+
+    def setUp(self):
+        super().setUp()
+        c._stats_cache.clear()
+
+    def test_counts_turns_and_steps(self):
+        tid = "01a2eeee-0000-7000-8000-000000000001"
+        self.add_turn(tid, "completed", turn_id="t1")
+        self.add_turn(tid, "completed", turn_id="t2")
+        self.add_item(tid, "userMessage", {"content": [{"type": "text", "text": "问"}]}, 1000)
+        self.add_item(tid, "reasoning", {"text": "想"}, 1010)
+        self.add_item(tid, "commandExecution", {"command": "ls"}, 1020)
+        self.add_item(tid, "agentMessage", {"text": "答"}, 1030)
+        got = c.thread_stats(tid)
+        self.assertEqual(got["turns"], 2)
+        # 用户消息和推理都不算「步」。
+        self.assertEqual(got["steps"], 2)
+
+    def test_empty_thread_counts_zero(self):
+        self.assertEqual(c.thread_stats("no-such"), {"turns": 0, "steps": 0})
+
+    def test_missing_db_is_safe(self):
+        c.HIST_DB = os.path.join(self.tmp.name, "nope.sqlite")
+        self.assertEqual(c.thread_stats("x"), {"turns": 0, "steps": 0})
+
+    def test_result_is_cached_so_the_poll_stays_cheap(self):
+        """步数查询要全表扫，底栏 5 秒刷一次不能每次都重算。"""
+        tid = "01a2eeee-0000-7000-8000-000000000002"
+        self.add_item(tid, "commandExecution", {"command": "ls"}, 1000)
+        self.assertEqual(c.thread_stats(tid)["steps"], 1)
+        # 绕过缓存直接写库：缓存命中时应当看不到这条新记录。
+        conn = sqlite3.connect(c.HIST_DB)
+        conn.execute("insert into thread_items values (?,?,?,?,?,?,?)",
+                     (tid, "t1", "i9", "commandExecution", 2000, "{}", 2000))
+        conn.commit()
+        conn.close()
+        self.assertEqual(c.thread_stats(tid)["steps"], 1)
+
+    def test_cache_expires(self):
+        """缓存要能过期，否则底栏的步数会永远停在第一次的数字。"""
+        tid = "01a2eeee-0000-7000-8000-000000000003"
+        self.add_item(tid, "commandExecution", {"command": "ls"}, 1000)
+        self.assertEqual(c.thread_stats(tid)["steps"], 1)
+        conn = sqlite3.connect(c.HIST_DB)
+        conn.execute("insert into thread_items values (?,?,?,?,?,?,?)",
+                     (tid, "t1", "i9", "commandExecution", 2000, "{}", 2000))
+        conn.commit()
+        conn.close()
+        # 直接把缓存条目的时间戳踩成很久以前，这样不用管 TTL 具体设成多少。
+        key = (c.HIST_DB, tid)
+        c._stats_cache[key] = (0, c._stats_cache[key][1])
+        self.assertEqual(c.thread_stats(tid)["steps"], 2)
+
+    def test_cache_is_per_database(self):
+        """测试之间会换库但复用 thread_id，只按 id 缓存会串味。"""
+        tid = "01a2eeee-0000-7000-8000-000000000004"
+        self.add_item(tid, "commandExecution", {"command": "ls"}, 1000)
+        self.add_item(tid, "commandExecution", {"command": "pwd"}, 2000)
+        self.assertEqual(c.thread_stats(tid)["steps"], 2)
+        # 换一个只有一条记录的库，必须报 1 而不是沿用上一个库的 2。
+        other = os.path.join(self.tmp.name, "other_history.sqlite")
+        conn = sqlite3.connect(other)
+        conn.execute("create table thread_items (thread_id text, turn_id text, item_id text, "
+                     "item_type text, created_at_ms integer, item_json text, "
+                     "rollout_ordinal integer)")
+        conn.execute("create table thread_turns (thread_id text, turn_id text, status text, "
+                     "started_at integer, completed_at integer, duration_ms integer)")
+        conn.execute("insert into thread_items values (?,?,?,?,?,?,?)",
+                     (tid, "t1", "i1", "commandExecution", 1000, "{}", 1000))
+        conn.commit()
+        conn.close()
+        c.HIST_DB = other
+        self.assertEqual(c.thread_stats(tid)["steps"], 1)
+
+
+class BuildStatusStatsTest(TempDbs):
+    """build_status 必须把底栏要的统计一起带出去。"""
+
+    def test_stats_include_tokens_turns_and_context(self):
+        tid = "01a2ffff-0000-7000-8000-000000000001"
+        self.add_thread(tid, "统计会话")
+        conn = sqlite3.connect(c.STATE_DB)
+        conn.execute("update threads set tokens_used=? where id=?", (33300000, tid))
+        conn.commit()
+        conn.close()
+        self.add_turn(tid, "completed", turn_id="t1")
+        self.add_item(tid, "userMessage", {"content": [{"type": "text", "text": "问"}]}, 1000)
+        self.add_item(tid, "commandExecution", {"command": "ls"}, 1010)
+        srv = mock.Mock()
+        srv.call.side_effect = RuntimeError("no live turn")
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "rollout.jsonl")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps({
+                    "timestamp": "2026-11-26T01:32:00.000Z",
+                    "payload": {"type": "token_count", "info": {
+                        "last_token_usage": {"input_tokens": 1000,
+                                             "cached_input_tokens": 900,
+                                             "total_tokens": 414200},
+                        "model_context_window": 828400,
+                    }},
+                }) + "\n")
+            conn = sqlite3.connect(c.STATE_DB)
+            conn.execute("update threads set rollout_path=? where id=?", (path, tid))
+            conn.commit()
+            conn.close()
+            c._stats_cache.clear()
+            data = c.build_status(srv, tid, 1, 5)
+        stats = data.get("stats") or {}
+        self.assertEqual(stats.get("tokensUsed"), 33300000)
+        self.assertEqual(stats.get("turns"), 1)
+        self.assertEqual(stats.get("steps"), 1)
+        self.assertEqual(stats.get("contextPercent"), 50)
+        self.assertEqual(stats.get("cacheHitPercent"), 90.0)
+
+    def test_stats_are_present_even_without_a_rollout(self):
+        tid = "01a2ffff-0000-7000-8000-000000000002"
+        self.add_thread(tid, "没有 rollout")
+        srv = mock.Mock()
+        srv.call.side_effect = RuntimeError("no live turn")
+        c._stats_cache.clear()
+        data = c.build_status(srv, tid, 1, 5)
+        stats = data.get("stats") or {}
+        self.assertEqual(stats.get("tokensUsed"), 0)
+        self.assertIsNone(stats.get("contextPercent"))
+
+
 if __name__ == "__main__":
     unittest.main()

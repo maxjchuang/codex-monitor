@@ -68,5 +68,18 @@
   "reply.deliveryFailed": "This did not go through: {error}. Your text is still here; send it again.",
   "reply.deliveryFailedNoReason": "This did not go through, reason unknown. Your text is still here; send it again.",
   "reply.handedOver": "Queued for Codex desktop; it goes out on the next turn. It will pick it up and run it in the original session, at its own pace.",
-  "reply.handedOverUncertain": "This message may already be queued, but that could not be confirmed. Check the original session before sending again."
+  "reply.handedOverUncertain": "This message may already be queued, but that could not be confirmed. Check the original session before sending again.",
+  "reply.attach": "Attachments are not available here; add them in Codex desktop",
+  "chat.copy": "Copy",
+  "chat.copied": "Copied",
+  "changes.title": "Edited {count} files",
+  "changes.singleTitle": "Edited {name}",
+  "changes.viewDiff": "View changes to {name}",
+  "changes.collapse": "Collapse",
+  "stats.counts": "{turns} turns · {steps} steps",
+  "stats.cacheHit": "Cache hit {percent}%",
+  "stats.context": "Context used {percent}%",
+  "changes.all": "All {count} files",
+  "changes.expandAria": "Show all {count} changed files",
+  "changes.collapseAria": "Collapse changed files"
 }

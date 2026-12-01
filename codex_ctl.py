@@ -685,7 +685,12 @@ def transcript(thread_id, limit=200, scan_limit=4000, before=None):
                 })
             continue
         label, detail = describe_item({"type": kind, "data": payload})
-        out.append({"role": "action", "at": at, "label": label, "text": clip(detail, 240)})
+        entry = {"role": "action", "at": at, "label": label, "text": clip(detail, 240)}
+        if kind == "fileChange":
+            # 界面上这一条要画成「已编辑 N 个文件 + 每个文件 +n/-n」的卡片，
+            # 光有 label/text 拼不出来，得把结构化数据一起带过去。
+            entry["changes"] = file_change_summary(payload)
+        out.append(entry)
 
     # 先分组再裁剪：先 trim 会把一轮切碎（结尾那几十条命令占满了窗口，
     # 用户的提问和最终答复反而被挤掉），而且 work 块也就没法成立。
@@ -745,9 +750,11 @@ def turn_spans(thread_id):
         ).fetchall()
     except sqlite3.Error:
         # 老库/测试库可能没有这两列，退化到只读时长，分组仍然可用。
+        # 两个 null 必须起别名：行工厂是 sqlite3.Row，按位置取值会拿不到键。
         try:
             rows = conn.execute(
-                "select null, null, duration_ms, started_at, completed_at "
+                "select null as first_user_item_id, null as final_agent_item_id, "
+                "duration_ms, started_at, completed_at "
                 "from thread_turns where thread_id=? order by started_at",
                 (thread_id,),
             ).fetchall()
@@ -811,6 +818,18 @@ def group_turns(entries, spans):
         if turn["user"] is not None:
             out.append(turn["user"])
         work = turn["work"]
+        # 一轮里改过的文件汇总成一张卡片。Codex 自己也是这样：改文件不是聊天
+        # 内容，而是这一轮的产出，挂在答复末尾；正在跑的轮还没有答复，就挂在
+        # 过程块上，用户同样能看到改了什么。
+        changes = merge_file_changes([
+            entry["changes"] for entry in work if entry.get("changes")
+        ])
+        final = turn["final"]
+        if changes["files"]:
+            if final is not None:
+                final["changes"] = changes
+            else:
+                turn["changes"] = changes
         if work:
             out.append({
                 "role": "work",
@@ -818,9 +837,10 @@ def group_turns(entries, spans):
                 "durationMs": turn.get("durationMs"),
                 "count": len(work),
                 "entries": work,
+                **({"changes": changes} if changes["files"] and final is None else {}),
             })
-        if turn["final"] is not None:
-            out.append(turn["final"])
+        if final is not None:
+            out.append(final)
     return out
 
 
@@ -926,6 +946,104 @@ def rollout_tail_at(rollout_path, chunk=64 * 1024):
         except ValueError:
             continue
     return 0
+
+
+def rollout_usage(rollout_path, chunk=64 * 1024):
+    """从 rollout 末尾读最近一次 token_count，算出上下文占用和缓存命中。
+
+    桌面版每轮都会往 rollout 写一条 token_count，里面既有「这一轮用了多少」
+    也有 model_context_window，两样凑齐才能显示底栏那个百分比环。
+    注意记录是 event_msg 信封，真正的数据在 payload.info 里。
+    末尾 64KB 一定含最近一条（实测每个会话都有），所以只读尾巴。
+    """
+    empty = {"contextPercent": None, "cacheHitPercent": None, "contextWindow": None}
+    if not rollout_path:
+        return empty
+    try:
+        size = os.path.getsize(rollout_path)
+        with open(rollout_path, "rb") as handle:
+            handle.seek(max(0, size - chunk))
+            data = handle.read().decode("utf-8", errors="replace")
+    except OSError:
+        return empty
+    for line in reversed(data.splitlines()):
+        line = line.strip()
+        if "token_count" not in line or not line.endswith("}"):
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        payload = record.get("payload") or {}
+        if payload.get("type") != "token_count":
+            continue
+        info = payload.get("info") or {}
+        window = info.get("model_context_window")
+        last = info.get("last_token_usage") or {}
+        used = last.get("total_tokens")
+        prompt = last.get("input_tokens")
+        cached = last.get("cached_input_tokens")
+        out = dict(empty)
+        out["contextWindow"] = int(window) if window else None
+        if window and used:
+            # 上限 100：压缩前的窗口偶尔会短暂超过标称值，别显示 103%。
+            out["contextPercent"] = min(100, round(used / window * 100))
+        if prompt:
+            out["cacheHitPercent"] = cache_hit_percent(cached or 0, prompt)
+        return out
+    return empty
+
+
+def cache_hit_percent(cached, prompt):
+    """缓存命中率（整数百分比），但绝不把「差一点点」四舍五入成 100%。
+
+    DSH 那边的 formatCacheHitPercent 就是这个规矩：99.6% 要显示成 99.6，
+    不能显示 100 —— 那会让人以为一次都没重算。这里取一位小数同理。
+    """
+    if not prompt:
+        return None
+    if cached >= prompt:
+        return 100
+    units = int(round(cached / prompt * 1000))
+    if units >= 1000:
+        return 99.9
+    return units / 10
+
+
+# 「步数」要排除用户消息和推理，而 item_type 不在索引里，等于要把这一轮
+# 会话的所有行都读一遍：4.7 万条的大会话实测 93ms。底栏每 5 秒刷一次，
+# 每次都这么数没必要——它一秒内不会跳几十步。10 秒缓存既省又不会看着发旧。
+STATS_TTL_SEC = 10.0
+_stats_cache = {}
+
+
+def thread_stats(thread_id):
+    """底栏要的「N 轮 M 步」：轮数来自 thread_turns，步数=除用户消息和推理外的条目。"""
+    now = time.time()
+    # 键里带上库路径：测试会在临时库里反复用同一个 thread_id，
+    # 只按 id 缓存的话第二个用例会拿到上一个库的数字。
+    key = (HIST_DB, thread_id)
+    hit = _stats_cache.get(key)
+    if hit and now - hit[0] < STATS_TTL_SEC:
+        return hit[1]
+    conn = db(HIST_DB)
+    if not conn:
+        return {"turns": 0, "steps": 0}
+    try:
+        turns = conn.execute(
+            "select count(*) from thread_turns where thread_id=?", (thread_id,)
+        ).fetchone()[0]
+        steps = conn.execute(
+            "select count(*) from thread_items where thread_id=? "
+            "and item_type not in ('userMessage', 'reasoning')", (thread_id,)
+        ).fetchone()[0]
+    except sqlite3.Error:
+        return {"turns": 0, "steps": 0}
+    finally:
+        conn.close()
+    out = {"turns": int(turns or 0), "steps": int(steps or 0)}
+    _stats_cache[key] = (now, out)
+    return out
 
 
 def last_activity_at(thread_id):
@@ -1109,6 +1227,86 @@ def first_user_text(thread_id):
         return ""
     parts = [c.get("text", "") for c in payload.get("content") or [] if c.get("type") == "text"]
     return " ".join(parts)
+
+
+def file_diff_stats(kind, diff):
+    """按 Codex 给的 diff 文本数出「+几行 / -几行」。
+
+    两种形状完全不一样：update 是只带 hunk 的 unified diff，行首 +/- 才是改动；
+    add/delete 的 diff 是整份文件正文，没有 +/- 前缀，整份都算新增（或删除）。
+    文件头 ---/+++ 实际不会出现（抽查 589 个改动 0 例），留着只是为了不数错。
+    """
+    lines = str(diff or "").splitlines()
+    if kind == "add":
+        return len(lines), 0
+    if kind == "delete":
+        return 0, len(lines)
+    added = deleted = 0
+    for line in lines:
+        if line.startswith("+++") or line.startswith("---"):
+            continue
+        if line.startswith("+"):
+            added += 1
+        elif line.startswith("-"):
+            deleted += 1
+    return added, deleted
+
+
+def merge_file_changes(summaries):
+    """把一轮里多次 fileChange 合并成一张卡片。
+
+    Codex 一轮里可能改好几次文件，界面上不该出现三张「已编辑」卡片；按路径合并，
+    同一个文件被改两次就把增删行数相加，顺序按第一次出现的先后。
+    """
+    order = []
+    by_path = {}
+    for summary in summaries:
+        for item in summary.get("files") or []:
+            path = item.get("path") or ""
+            if not path:
+                continue
+            existing = by_path.get(path)
+            if existing is None:
+                by_path[path] = {
+                    "path": path,
+                    "kind": item.get("kind") or "update",
+                    "added": int(item.get("added") or 0),
+                    "deleted": int(item.get("deleted") or 0),
+                }
+                order.append(path)
+                continue
+            existing["added"] += int(item.get("added") or 0)
+            existing["deleted"] += int(item.get("deleted") or 0)
+            # 新增过又改，仍然是「新增」；其余一律按修改算。
+            if existing["kind"] != "add" and item.get("kind") == "add":
+                existing["kind"] = "add"
+    files = [by_path[path] for path in order]
+    return {
+        "files": files,
+        "added": sum(f["added"] for f in files),
+        "deleted": sum(f["deleted"] for f in files),
+    }
+
+
+def file_change_summary(payload):
+    """把一条 fileChange 拆成逐文件的增删行数，给界面画「已编辑 N 个文件」。"""
+    files = []
+    added = deleted = 0
+    for change in payload.get("changes") or []:
+        if not isinstance(change, dict):
+            continue
+        path = str(change.get("path") or "")
+        if not path:
+            continue
+        kind = change.get("kind")
+        if isinstance(kind, dict):
+            kind = kind.get("type")
+        kind = str(kind or "update")
+        plus, minus = file_diff_stats(kind, change.get("diff"))
+        added += plus
+        deleted += minus
+        files.append({"path": path, "kind": kind, "added": plus, "deleted": minus})
+    return {"files": files, "added": added, "deleted": deleted}
 
 
 def clip(text, n=110):
@@ -1935,6 +2133,8 @@ def build_status(srv, thread_id, items_limit=8, transcript_limit=200):
     kind, age = live_state(thread_id, turn, questions)
     items = recent_items(thread_id, items_limit)
     chat = transcript(thread_id, transcript_limit)
+    counts = thread_stats(thread_id)
+    usage = rollout_usage(rollout_path_for(thread_id))
     # 只探测一次：flock 探测本身不贵，但没必要问两遍。
     locked = thread_locked(thread_id)
     return {
@@ -1969,6 +2169,15 @@ def build_status(srv, thread_id, items_limit=8, transcript_limit=200):
         # 不把结果带出来，用户只会看到任务「没动静」而不知道为什么。
         "lastDelivery": last_delivery(thread_id),
         "transcriptBefore": chat["before"],
+        # 底栏那行统计：N 轮 M 步 · X tok · 缓存命中 …% · 环里的上下文占用。
+        # tokensUsed 是 Codex 自己记的累计值（等于 rollout 里的 total_token_usage），
+        # 上下文占用和缓存命中只能现读 rollout 尾巴，库里没有。
+        "stats": {
+            "tokensUsed": meta.get("tokens_used") or 0,
+            "turns": counts["turns"],
+            "steps": counts["steps"],
+            **usage,
+        },
         "items": [
             {"type": it["type"], "at": it["at"],
              "label": describe_item(it)[0], "detail": clip(describe_item(it)[1], 300)}
