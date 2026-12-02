@@ -52,7 +52,7 @@ class TempDbs(unittest.TestCase):
         conn = sqlite3.connect(state)
         conn.execute(
             "create table threads (id text, title text, cwd text, updated_at integer, "
-            "model text, tokens_used integer, rollout_path text, name text, "
+            "model text, reasoning_effort text, tokens_used integer, rollout_path text, name text, "
             "is_pinned integer, source text, thread_source text, preview text, "
             "recency_at_ms integer, archived integer, thread_section_id text, "
             "section_position integer)"
@@ -77,14 +77,14 @@ class TempDbs(unittest.TestCase):
 
     def add_thread(self, thread_id, name, updated_at=1000, recency_ms=None,
                    archived=0, section=None, position=None, thread_source="user",
-                   cwd="/p/alpha", rollout_path=""):
+                   cwd="/p/alpha", rollout_path="", effort="medium"):
         conn = sqlite3.connect(c.STATE_DB)
         conn.execute(
-            "insert into threads (id, title, cwd, updated_at, model, tokens_used, "
-            "rollout_path, name, is_pinned, source, thread_source, preview, "
+            "insert into threads (id, title, cwd, updated_at, model, reasoning_effort, "
+            "tokens_used, rollout_path, name, is_pinned, source, thread_source, preview, "
             "recency_at_ms, archived, thread_section_id, section_position) "
-            "values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (thread_id, name, cwd, updated_at, "m", 0, rollout_path, name, 0, "cli",
+            "values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (thread_id, name, cwd, updated_at, "m", effort, 0, rollout_path, name, 0, "cli",
              thread_source, "", recency_ms, archived, section, position),
         )
         conn.commit()
@@ -1988,6 +1988,17 @@ class BuildStatusStatsTest(TempDbs):
         self.assertEqual(stats.get("steps"), 1)
         self.assertEqual(stats.get("contextPercent"), 50)
         self.assertEqual(stats.get("cacheHitPercent"), 90.0)
+
+    def test_status_carries_the_reasoning_effort(self):
+        # 底栏的模型选择器要显示「模型 / 推理档位」，档位没带出去就只能显示模型名。
+        tid = "01a2ffff-0000-7000-8000-000000000003"
+        self.add_thread(tid, "档位会话", effort="high")
+        srv = mock.Mock()
+        srv.call.side_effect = RuntimeError("no live turn")
+        c._stats_cache.clear()
+        data = c.build_status(srv, tid, 1, 5)
+        self.assertEqual(data.get("model"), "m")
+        self.assertEqual(data.get("reasoningEffort"), "high")
 
     def test_stats_are_present_even_without_a_rollout(self):
         tid = "01a2ffff-0000-7000-8000-000000000002"

@@ -81,5 +81,7 @@
   "stats.context": "上下文占用 {percent}%",
   "changes.all": "全部 {count} 个文件",
   "changes.expandAria": "展开全部 {count} 个改动文件",
-  "changes.collapseAria": "收起改动文件列表"
+  "changes.collapseAria": "收起改动文件列表",
+  "clock.md": "{m}月{d}日",
+  "clock.ymd": "{y}年{m}月{d}日"
 }

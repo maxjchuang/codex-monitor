@@ -125,6 +125,9 @@ window.__ModuleLoader__.load({
       'stats.counts': '{turns} 轮 {steps} 步',
       'stats.cacheHit': '缓存命中 {percent}%',
       'stats.context': '上下文占用 {percent}%',
+      // DSH 的 formatMessageClock：当天只说时分，跨天补月日，跨年再补年份。
+      'clock.md': '{m}月{d}日',
+      'clock.ymd': '{y}年{m}月{d}日',
     }
     const en = {
       'panel.label': 'Codex monitor',
@@ -207,6 +210,8 @@ window.__ModuleLoader__.load({
       'stats.counts': '{turns} turns · {steps} steps',
       'stats.cacheHit': 'Cache hit {percent}%',
       'stats.context': 'Context used {percent}%',
+      'clock.md': '{m}/{d}',
+      'clock.ymd': '{y}-{m}-{d}',
     }
 
     // ── transport ───────────────────────────────────────────────────────────
@@ -274,6 +279,19 @@ window.__ModuleLoader__.load({
       if (!seconds) return '--:--'
       const d = new Date(seconds * 1000)
       return `${pad(d.getHours())}:${pad(d.getMinutes())}`
+    }
+    /** DSH 的 formatMessageClock：当天只写时分；跨天补「M月D日」；跨年再补年份。
+        会话里的消息动辄隔天，只写 16:40 会看不出是哪天。 */
+    const messageClock = (seconds, t, now = Date.now()) => {
+      if (!seconds) return '--:--'
+      const d = new Date(seconds * 1000)
+      const n = new Date(now)
+      const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`
+      if (d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate()) {
+        return hm
+      }
+      const params = { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() }
+      return `${d.getFullYear() === n.getFullYear() ? t('clock.md', params) : t('clock.ymd', params)} ${hm}`
     }
     /** 时长照 Codex 的写法：「6分钟29秒」。不足一分钟只说秒。 */
     const elapsed = (ms) => {
@@ -776,9 +794,12 @@ button.cxm-files-head:focus-visible{outline:none;
   outline-offset:2px}
 .cxm-add:disabled{opacity:.5;cursor:default}
 /* 模型选择器：DSH 的 .uV2eYG_select，28px 高、透明底、右侧 12px 的箭头图标，
-   次要色 13px/500。它只显示当前会话的模型，不能在这里切（切换要走 Codex）。 */
+   次要色 13px/500。箭头和 DSH 一样走背景图（原生 select 的做法）：文字右边留
+   20px，箭头贴在 right 4px，所以文字和箭头之间正好 4px，不会被挤在一起。
+   它只显示当前会话的「模型 / 推理档位」，不能在这里切（切换要走 Codex）。 */
 .cxm-model{max-width:220px;height:28px;padding:0 20px 0 8px;border:none;
   border-radius:var(--dsw-radius-sm);outline:none;background-color:transparent;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat:no-repeat;background-position:right 4px center;
   background-size:12px 12px;color:var(--dsw-alias-label-secondary);
   font-family:inherit;font-size:13px;line-height:20px;font-weight:500;
@@ -1361,19 +1382,6 @@ button.cxm-files-head:focus-visible{outline:none;
       )
     }
 
-    /** 模型选择器右边那个向下的小箭头，12×12。 */
-    function CaretGlyph() {
-      return h(
-        'svg',
-        { width: 12, height: 12, viewBox: '0 0 12 12', fill: 'none', 'aria-hidden': 'true', focusable: 'false' },
-        h('path', {
-          d: 'M3 4.5 6 7.5l3-3',
-          stroke: 'currentColor', strokeWidth: 1.5,
-          strokeLinecap: 'round', strokeLinejoin: 'round',
-        }),
-      )
-    }
-
     /** 上下文占用环：DSH 的 ContextMeter。半径 5.5 的圆，从 12 点顺时针填充。 */
     const METER_RADIUS = 5.5
     const METER_CIRCUMFERENCE = 2 * Math.PI * METER_RADIUS
@@ -1927,12 +1935,14 @@ button.cxm-files-head:focus-visible{outline:none;
     }
 
     /** The composer: appends a turn; never answers on the user's behalf. */
-    function Composer({ t, threadId, model, questions, onSent, onNote, onEcho, onEchoFailed }) {
+    function Composer({ t, threadId, model, effort, questions, onSent, onNote, onEcho, onEchoFailed }) {
       const [draft, setDraft] = useState('')
       const [busy, setBusy] = useState(false)
       const [picked, setPicked] = useState(null)
 
       const options = (questions ?? []).flatMap((q) => q.options ?? [])
+      // DSH 的选择器把「模型 / 推理档位」写在一起，插件只读不能切。
+      const modelLabel = model ? (effort ? `${model} / ${effort}` : model) : null
 
       // Switching sessions must not carry a half-typed message into the new one.
       useEffect(() => {
@@ -2052,9 +2062,8 @@ button.cxm-files-head:focus-visible{outline:none;
           model
             ? h(
                 'span',
-                { className: 'cxm-model', title: model },
-                model,
-                h(CaretGlyph),
+                { className: 'cxm-model', title: modelLabel },
+                modelLabel,
               )
             : null,
           h(
@@ -2297,7 +2306,7 @@ button.cxm-files-head:focus-visible{outline:none;
               'div',
               { className: 'cxm-echo-row' },
               echo ? h(EchoMark, { status: echo }) : null,
-              h('div', { className: 'cxm-stamp' }, clock(entry.at)),
+              h('div', { className: 'cxm-stamp' }, messageClock(entry.at, t)),
             )
           : null,
         // 答复末尾那排操作：DSH 是 copy + 反馈 + 分支 + 时间。插件能真做的只有
@@ -2326,7 +2335,7 @@ button.cxm-files-head:focus-visible{outline:none;
                 copied ? h(CheckGlyph) : h(CopyGlyph),
               ),
               h('span', { className: 'cxm-actions-end' },
-                h('span', { className: 'cxm-action-clock' }, clock(entry.at))),
+                h('span', { className: 'cxm-action-clock' }, messageClock(entry.at, t))),
             )
           : null,
       )
@@ -2679,6 +2688,7 @@ button.cxm-files-head:focus-visible{outline:none;
           t,
           threadId: session.id,
           model: detail?.model ?? null,
+          effort: detail?.reasoningEffort ?? null,
           questions,
           onSent,
           onNote: setNote,

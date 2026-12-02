@@ -81,5 +81,7 @@
   "stats.context": "Context used {percent}%",
   "changes.all": "All {count} files",
   "changes.expandAria": "Show all {count} changed files",
-  "changes.collapseAria": "Collapse changed files"
+  "changes.collapseAria": "Collapse changed files",
+  "clock.md": "{m}/{d}",
+  "clock.ymd": "{y}-{m}-{d}"
 }

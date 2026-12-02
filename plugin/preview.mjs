@@ -432,7 +432,7 @@ body{margin:0;background:var(--dsw-alias-bg-base)}
         <div class="cxm-msg" data-role="user">
           <div class="cxm-shots"><img class="cxm-shot" src="${SHOT}" alt="用户附的图 1"></div>
           <div class="cxm-bubble">附件的这两个图标不符合预期，是什么原因？</div>
-          <div class="cxm-stamp">18:50</div>
+          <div class="cxm-stamp">11月30日 18:50</div>
         </div>
         <div class="cxm-work" data-open="false">
           <button class="cxm-work-head" aria-expanded="false">
@@ -460,12 +460,12 @@ body{margin:0;background:var(--dsw-alias-bg-base)}
           </div>
           <div class="cxm-actions" data-clock="end">
             <button class="cxm-action-btn" aria-label="复制" title="复制"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6" stroke="currentColor" stroke-width="1.3"/><path d="M10.5 5.5v-1a1.6 1.6 0 0 0-1.6-1.6H4a1.6 1.6 0 0 0-1.6 1.6v5.4A1.6 1.6 0 0 0 4 11.5h1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg></button>
-            <span class="cxm-actions-end"><span class="cxm-action-clock">18:52</span></span>
+            <span class="cxm-actions-end"><span class="cxm-action-clock">11月30日 18:52</span></span>
           </div>
         </div>
         <div class="cxm-msg" data-role="user">
           <div class="cxm-bubble">删掉吧，保留正式记录就行。</div>
-          <div class="cxm-stamp">18:53</div>
+          <div class="cxm-stamp">12月1日 18:53</div>
         </div>
         <div class="cxm-msg" data-role="agent">
           <div class="cxm-bubble">${mdToHtml(agentShot)}</div>
@@ -492,7 +492,7 @@ body{margin:0;background:var(--dsw-alias-bg-base)}
             <button class="cxm-add" disabled aria-label="附件" title="附件"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false"><path d="M8 3.2v9.6M3.2 8h9.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
           </div>
           <div class="cxm-trailing">
-            <span class="cxm-model" title="gpt-5-codex">gpt-5-codex<svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true" focusable="false"><path d="M3 4.5 6 7.5l3-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            <span class="cxm-model" title="gpt-5-codex / medium">gpt-5-codex / medium</span>
           <button class="cxm-send" disabled aria-label="发送消息" title="发送消息"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8.3125 0.980183C8.66767 1.0531 8.97902 1.20418 9.2627 1.43233C9.48724 1.61297 9.73029 1.85793 9.97949 2.10714L14.707 6.83468L13.293 8.24874L9 3.95577V15.0417H7V3.95577L2.70703 8.24874L1.29297 6.83468L6.02051 2.10714C6.26971 1.85793 6.51277 1.61297 6.7373 1.43233C6.97662 1.23986 7.28445 1.04402 7.6875 0.980183C7.8973 0.947006 8.1031 0.95516 8.3125 0.980183Z" fill="currentColor"/></svg></button>
           </div>
         </div>

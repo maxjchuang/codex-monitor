@@ -133,7 +133,8 @@ def latest_threads(limit=20, include_archived=False, order="recent"):
         rows = conn.execute(
             # subagent 会话是子 agent 的内部线程，Codex 侧栏不把它们当作独立会话，
             # 所以这里排除，否则列表会被并行的子任务刷满。
-            "select id, title, name, cwd, updated_at, model, tokens_used, "
+            "select id, title, name, cwd, updated_at, model, reasoning_effort, "
+            "tokens_used, "
             "rollout_path, is_pinned, source, thread_source, preview, "
             "recency_at_ms, archived, thread_section_id, section_position "
             "from threads "
@@ -2149,6 +2150,8 @@ def build_status(srv, thread_id, items_limit=8, transcript_limit=200):
         or clean_title(first_user_text(thread_id))
         or "(无标题)",
         "model": meta.get("model"),
+        # DSH 的模型选择器显示「模型 / 推理档位」，这里把档位一起带出去。
+        "reasoningEffort": meta.get("reasoning_effort"),
         "updatedAt": meta.get("updated_at"),
         "state": kind,
         "activityAgeSec": None if age is None else int(age),

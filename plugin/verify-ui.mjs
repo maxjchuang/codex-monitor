@@ -150,6 +150,7 @@ const statusPayload = {
   ok: true,
   data: {
     id: 'aaa', cwd: '/p/base-ui', project: 'base-ui', title: '修 GridView', model: 'm',
+    reasoningEffort: 'medium',
     updatedAt: 1795431200, state: 'waiting', activityAgeSec: 12,
     questions: sessions[0].questions,
     items: [],
@@ -349,6 +350,9 @@ let modelChip = null
 let fileCards = []
 let fileRows = []
 let actionButtons = []
+// 消息时间戳：DSH 的 formatMessageClock，跨天要带日期。
+let actionClocks = []
+let stamps = []
 let statPills = []
 let meterText = null
 let meterTitle = null
@@ -491,6 +495,12 @@ function walk(node, at) {
   if (typeof cls === 'string' && cls.split(/\s+/).includes('cxm-action-btn')) {
     actionButtons.push({ label: node.props['aria-label'] ?? '', text: nodeText(node) })
   }
+  if (typeof cls === 'string' && cls.split(/\s+/).includes('cxm-action-clock')) {
+    actionClocks.push(nodeText(node))
+  }
+  if (typeof cls === 'string' && cls.split(/\s+/).includes('cxm-stamp')) {
+    stamps.push(nodeText(node))
+  }
   if (typeof cls === 'string' && cls.split(/\s+/).includes('cxm-meter')) {
     meterText = nodeText(node)
     meterTitle = node.props.title ?? ''
@@ -522,6 +532,8 @@ function renderOnce() {
   fileCards.length = 0
   fileRows.length = 0
   actionButtons.length = 0
+  actionClocks.length = 0
+  stamps.length = 0
   statPills.length = 0
   meterText = null
   meterTitle = null
@@ -687,7 +699,8 @@ const checks = [
   ['the composer row shows the session model', (() => {
     if (!modelChip) return false
     const label = nodeText(modelChip)
-    return label.length > 0
+    // DSH 的选择器写的是「模型 / 推理档位」，不是只有模型名。
+    return label === 'm / medium'
   })()],
   // 改文件不是一条命令，而是一张卡片：标题「已编辑 N 个文件」+ 汇总增删 +
   // 逐文件增删。后端已经把一轮里的多次 fileChange 合并好了。
@@ -752,6 +765,23 @@ const checks = [
     const row = actionButtons.length > 0
     // 时间要和消息时间一致（fixture 里 1795431029）。
     return row && classes.some((c) => c.includes('cxm-action-clock'))
+  })()],
+  // DSH 的 formatMessageClock：跨天要补「M月D日」，否则一串 16:40 分不清哪天。
+  ['timestamps of earlier days carry the date', (() => {
+    // fixture 里的消息都在 11 月 23 日，不是今天：必须补上「11月23日」。
+    const older = [...actionClocks, ...stamps].filter((text) => text.includes(':5'))
+    return older.length > 0 && older.every((text) => /^\d+月\d+日 18:5\d$/.test(text))
+  })()],
+  ['a message from today shows only the time', (() => {
+    statusPayload.data.transcript.push({
+      role: 'agent', at: Math.floor(Date.now() / 1000), text: '刚刚这条。',
+    })
+    remountAndRender()
+    // 新加的那条排在最后，它的时间就是最后收集到的那个。
+    const fresh = actionClocks[actionClocks.length - 1] ?? ''
+    statusPayload.data.transcript.pop()
+    remountAndRender()
+    return /^\d{2}:\d{2}$/.test(fresh)
   })()],
   // 底栏统计：轮次步数、token、缓存命中、上下文环。这是 DSH 的 composer 统计条。
   ['the status bar carries turn and step counts', (() => {
