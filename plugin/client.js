@@ -885,13 +885,24 @@ button.cxm-files-head:focus-visible{outline:none;
 .cxm-statusbar[data-tone='ok'] .cxm-statusbar-dot{background:var(--dsw-alias-state-success-primary)}
 .cxm-statusbar[data-tone='bad']{color:var(--dsw-alias-state-error-primary)}
 .cxm-statusbar[data-tone='bad'] .cxm-statusbar-dot{background:var(--dsw-alias-state-error-primary)}
+/* 窄屏（抽屉模式那一段）「提示 + 三段统计」一行放不下。提示是给键盘用的，
+   收掉；投递结果（排队中/已发送/失败）必须留着，所以只收没有提示的那种。 */
+@media (max-width: 768px){
+  .cxm-statusbar[data-tone='plain'] .cxm-statusbar-dot,
+  .cxm-statusbar[data-tone='plain'] .cxm-statusbar-text{display:none}
+  /* 提示没了，统计独占一行；再放不下就压缩，标签自己出省略号，
+     别顶出屏幕右边。 */
+  .cxm-stats{flex:0 1 auto}
+}
 /* 统计药丸：StatsPills 的 .anchor/.pill —— 次要字号减 1，14px 图标，6px 间距，
    tabular 数字；各段之间用一个圆点分隔。 */
+/* 统计按自然宽度排，挤的时候先让左边的提示去省略，统计别被截；
+   窄屏提示收掉了，那时才让统计自己压缩（见下面的媒体查询）。 */
 .cxm-stats{display:inline-flex;align-items:center;gap:2px;flex:none;min-width:0;
   font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);
   line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}
 .cxm-stat-pill{display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;
-  max-width:100%;padding:1px 8px;border:none;border-radius:var(--dsw-radius-sm);
+  max-width:100%;min-width:0;padding:1px 8px;border:none;border-radius:var(--dsw-radius-sm);
   background:transparent;color:var(--dsw-alias-label-tertiary);font:inherit;
   font-variant-numeric:tabular-nums;line-height:inherit;white-space:nowrap}
 .cxm-stat-pill svg{width:14px;height:14px;flex:none}
@@ -899,7 +910,7 @@ button.cxm-files-head:focus-visible{outline:none;
 .cxm-stat-sep{color:var(--dsw-alias-label-caption);margin:0 6px}
 /* 上下文占用环：ContextMeter，14×14 的 SVG，轨道用 border-l3、填充用三级灰，
    从 12 点方向顺时针画。 */
-.cxm-meter{display:inline-flex;align-items:center;gap:6px;flex:none;
+.cxm-meter{display:inline-flex;align-items:center;gap:6px;flex:0 1 auto;min-width:0;
   padding:1px 8px;border:none;border-radius:var(--dsw-radius-sm);background:transparent;
   color:var(--dsw-alias-label-tertiary);font-family:inherit;
   font-size:var(--dsh-content-font-size-secondary,13px);
