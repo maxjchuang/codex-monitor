@@ -365,6 +365,9 @@ let textareaOnChange = null
 let noteClass = null
 // 输入框卡片里只该有「文本区 + 按钮行」。任何多出来的提示元素都是噪音。
 let cardChildClasses = []
+let inputWrapChildClasses = []
+let textareaNode = null
+let placeholderTexts = []
 let noteText = null
 let noteTone = null
 // 当前选中的会话行：用来断言「重新打开时回到上次那个」。
@@ -479,6 +482,14 @@ function walk(node, at) {
   if (cls === 'cxm-trailing') trailingParent = node
   if (typeof cls === 'string' && cls.split(/\s+/).includes('cxm-add')) addButton = node
   if (typeof cls === 'string' && cls.split(/\s+/).includes('cxm-model')) modelChip = node
+  if (cls === 'cxm-input-wrap') {
+    // 输入区那一层：textarea 和盖在上面的占位提示。
+    inputWrapChildClasses = (Array.isArray(node.children) ? node.children : [node.children])
+      .filter((kid) => kid && kid.props)
+      .map((kid) => kid.props.className ?? String(kid.type))
+  }
+  if (typeof cls === 'string' && cls.split(/\s+/).includes('cxm-textarea')) textareaNode = node
+  if (cls === 'cxm-placeholder') placeholderTexts.push(nodeText(node))
   if (cls === 'cxm-card') {
     cardFound = true
     // 记下卡片里的直接子元素：只允许 textarea 和那一行控件，多一个就是塞了提示。
@@ -542,6 +553,9 @@ function renderOnce() {
   // 每次重渲染都要从头数，否则多次 walk 会把同一张图累计好几次。
   globalThis.__mdImgs = []
   cardChildClasses = []
+  inputWrapChildClasses = []
+  textareaNode = null
+  placeholderTexts = []
   echoMsgs = []
   echoMarks = []
   listOpenAttr = null
@@ -683,12 +697,25 @@ const checks = [
     const note = await sendAndReadNote({ queued: true, uncertain: true })
     return note !== null && note.includes('未能确认') && note.includes('不要重复发送')
   })()],
-  ['composer card holds only the textarea and the control row', (() => {
+  ['composer card holds only the input area and the control row', (() => {
     // 输入框里不放任何提示：锁提示、回执都不该出现在这里。
     return cardFound
-      && cardChildClasses.includes('cxm-textarea')
-      && cardChildClasses.includes('cxm-card-row')
       && cardChildClasses.length === 2
+      && cardChildClasses[0] === 'cxm-input-wrap'
+      && cardChildClasses[1] === 'cxm-card-row'
+  })()],
+  // 空输入的提示是盖在上面的一行字，不是 textarea 的原生 placeholder：
+  // --dsw-alias-markdown-placeholder 在深色下正好等于卡片底色（都是
+  // bluish-850），原生 placeholder 会看不见；而且它会跟着换行，把 36px 的
+  // 输入区撑出滚动条。DSH 的 .placeholder 也是绝对定位的一行。
+  ['the empty composer draws the hint as an overlay, not a native placeholder', (() => {
+    return Boolean(textareaNode)
+      && textareaNode.props.placeholder === undefined
+      && inputWrapChildClasses.length === 2
+      && inputWrapChildClasses[0] === 'cxm-textarea'
+      && inputWrapChildClasses[1] === 'cxm-placeholder'
+      && placeholderTexts.length === 1
+      && placeholderTexts[0] === '给这个 Codex 会话发消息…'
   })()],
   // DSH 的输入卡片底部是「+ / 模型 / 发送」这一行，不是只有一个发送键。
   ['the composer row has a leading add button', (() => {
@@ -769,8 +796,10 @@ const checks = [
   // DSH 的 formatMessageClock：跨天要补「M月D日」，否则一串 16:40 分不清哪天。
   ['timestamps of earlier days carry the date', (() => {
     // fixture 里的消息都在 11 月 23 日，不是今天：必须补上「11月23日」。
-    const older = [...actionClocks, ...stamps].filter((text) => text.includes(':5'))
-    return older.length > 0 && older.every((text) => /^\d+月\d+日 18:5\d$/.test(text))
+    // 今天那几条（乐观上屏的回显）只写时分，不在这一条里比：拿「包含 :5」
+    // 去筛会把 23:50 这种今天的时刻一起筛进来，到了 x:5x 就假失败。
+    const dated = [...actionClocks, ...stamps].filter((text) => /^\d+月\d+日 /.test(text))
+    return dated.length >= 2 && dated.every((text) => /^\d+月\d+日 18:5\d$/.test(text))
   })()],
   ['a message from today shows only the time', (() => {
     statusPayload.data.transcript.push({

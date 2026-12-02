@@ -760,9 +760,12 @@ button.cxm-files-head:focus-visible{outline:none;
   border-radius:var(--dsw-radius-md);box-shadow:var(--dsw-elevation-soft)}
 .cxm-zoom:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);
   outline-offset:-4px}
+/* DSH 的 .card 只有 padding-top:8px —— 左右和下边距是里面 .input 的
+   4px 8px 0 14px 和 .row 的 2px 8px 6px 自己带的。这里以前多给了 8px，
+   结果控件离卡片边 16px、文字离边 22px，比 DSH 往里缩了一圈，窄屏上更挤。 */
 .cxm-card{box-sizing:border-box;display:flex;flex-direction:column;gap:12px;
   width:100%;max-width:var(--dsh-composer-card-max-width,920px);
-  border:0;border-radius:var(--dsw-radius-panel,28px);padding:8px 8px 8px;
+  border:0;border-radius:var(--dsw-radius-panel,28px);padding:8px 0 0;
   background:var(--dsw-specific-input-major);
   box-shadow:var(--dsw-elevation-soft);
   transition:box-shadow .1s}
@@ -813,7 +816,18 @@ button.cxm-files-head:focus-visible{outline:none;
 .cxm-dock{display:flex;align-items:center;justify-content:center;gap:12px;
   max-width:100%;padding-top:4px}
 .cxm-dock-spacer{flex:1}
-.cxm-textarea::placeholder{color:var(--dsw-alias-markdown-placeholder)}
+/* 空输入时的占位提示：照 DSH 的 .placeholder —— 绝对定位、一行、放不下出省略号、
+   caption 灰（浅色 #ADB2B8 / 深色 #81858C）。
+   不能用 textarea 自带的 placeholder：--dsw-alias-markdown-placeholder 在深色下
+   正好等于输入卡片的底色（都是 bluish-850 rgb(44,44,46)），字直接看不见；而且原生
+   placeholder 会跟着换行，把 36px 的输入区撑出滚动条。 */
+.cxm-input-wrap{position:relative}
+.cxm-placeholder{position:absolute;inset:4px 8px auto 14px;
+  color:var(--dsw-alias-label-caption);
+  font-size:var(--dsh-content-font-size,14px);
+  line-height:calc(24px + var(--dsh-content-font-delta,0px));
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  pointer-events:none;user-select:none}
 .cxm-btn{border:.5px solid var(--dsw-alias-border-l2);background:transparent;
   color:var(--dsw-alias-label-secondary);border-radius:var(--dsw-radius-sm);
   padding:5px 12px;font-size:13px;line-height:20px;cursor:pointer;font-family:inherit;flex:none}
@@ -885,15 +899,6 @@ button.cxm-files-head:focus-visible{outline:none;
 .cxm-statusbar[data-tone='ok'] .cxm-statusbar-dot{background:var(--dsw-alias-state-success-primary)}
 .cxm-statusbar[data-tone='bad']{color:var(--dsw-alias-state-error-primary)}
 .cxm-statusbar[data-tone='bad'] .cxm-statusbar-dot{background:var(--dsw-alias-state-error-primary)}
-/* 窄屏（抽屉模式那一段）「提示 + 三段统计」一行放不下。提示是给键盘用的，
-   收掉；投递结果（排队中/已发送/失败）必须留着，所以只收没有提示的那种。 */
-@media (max-width: 768px){
-  .cxm-statusbar[data-tone='plain'] .cxm-statusbar-dot,
-  .cxm-statusbar[data-tone='plain'] .cxm-statusbar-text{display:none}
-  /* 提示没了，统计独占一行；再放不下就压缩，标签自己出省略号，
-     别顶出屏幕右边。 */
-  .cxm-stats{flex:0 1 auto}
-}
 /* 统计药丸：StatsPills 的 .anchor/.pill —— 次要字号减 1，14px 图标，6px 间距，
    tabular 数字；各段之间用一个圆点分隔。 */
 /* 统计按自然宽度排，挤的时候先让左边的提示去省略，统计别被截；
@@ -921,6 +926,29 @@ button.cxm-files-head:focus-visible{outline:none;
 .cxm-meter-track{fill:none;stroke:var(--dsw-alias-border-l3);stroke-width:2px}
 .cxm-meter-fill{fill:none;stroke:var(--dsw-alias-label-tertiary);stroke-width:2px;
   stroke-linecap:round}
+/* 窄屏（抽屉模式那一段）一行放不下「提示 + 三段统计」。提示是给键盘用的，收掉；
+   投递结果（排队中/已发送/失败）必须留着，所以只收没有提示的那种。
+   这几条必须排在 .cxm-stats / .cxm-meter 的基础规则后面，否则被后面的
+   flex:none 盖掉，统计照样按自然宽度顶出屏幕右边。 */
+@media (max-width: 768px){
+  /* 状态栏和输入卡片左右对齐：卡片在窄屏下是 14px 边距，状态栏原来自己又加了
+     24px，统计就比卡片窄一圈。 */
+  .cxm-statusbar{padding:0 14px calc(10px + env(safe-area-inset-bottom, 0px))}
+  .cxm-statusbar[data-tone='plain'] .cxm-statusbar-dot,
+  .cxm-statusbar[data-tone='plain'] .cxm-statusbar-text{display:none}
+  /* 提示收掉以后统计独占一行。DSH 的 .dock 是居中排的，这里也居中；
+     真放不下时再让它自己压缩，标签出省略号，别顶出屏幕。 */
+  .cxm-statusbar[data-tone='plain'] .cxm-stats{flex:0 1 auto;margin-inline:auto}
+  /* 有投递结果的时候整行让给那句话（排队中/已发送/失败），统计先不显示：
+     手机上一行放不下「一句话 + 三段统计」，回执是一次性的，统计下一轮还在。 */
+  .cxm-statusbar:not([data-tone='plain']) .cxm-stats{display:none}
+}
+/* 手机竖屏（≈393px）：三段统计 + 上下文环加起来放不下。轮/步和 tok 是主体，
+   上下文环是状态，「缓存命中」是锦上添花 —— 先收它，剩下的才能居中排一行
+   且不出省略号。 */
+@media (max-width: 480px){
+  .cxm-stat-cache{display:none}
+}
 .cxm-ok{color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px;
   display:flex;gap:6px;align-items:center}
 .cxm-ok::before{content:'';width:5px;height:5px;border-radius:50%;flex:none;
@@ -1955,6 +1983,7 @@ button.cxm-files-head:focus-visible{outline:none;
       const [draft, setDraft] = useState('')
       const [busy, setBusy] = useState(false)
       const [picked, setPicked] = useState(null)
+      const inputRef = useRef(null)
 
       const options = (questions ?? []).flatMap((q) => q.options ?? [])
       // DSH 的选择器把「模型 / 推理档位」写在一起，插件只读不能切。
@@ -1966,6 +1995,16 @@ button.cxm-files-head:focus-visible{outline:none;
         onNote?.(null)
         setPicked(null)
       }, [threadId])
+
+      // 输入区跟着内容长高，最多 14 行（14 × 24 = 336），再多就在里面滚 —— 和
+      // DSH 的 .scroll 一样。不写这段的话 textarea 只有 rows=1 那一行，打长句子
+      // 时内容被压在 36px 里滚，看起来像被截断。
+      useEffect(() => {
+        const el = inputRef.current
+        if (!el) return
+        el.style.height = 'auto'
+        el.style.height = `${Math.min(el.scrollHeight, 336)}px`
+      }, [draft])
 
       const submit = async () => {
         const message = draft.trim()
@@ -2033,23 +2072,33 @@ button.cxm-files-head:focus-visible{outline:none;
         h(
           'div',
           { className: 'cxm-card' },
-          h('textarea', {
-            className: 'cxm-textarea',
-            rows: 1,   // 空时只占一行，和 DSH 的 min-height:36px 对应；不写会默认 2 行
-            value: draft,
-            placeholder: t('reply.placeholder'),
-            'aria-label': t('reply.placeholder'),
-            onChange: (event) => setDraft(event.target.value),
-            onKeyDown: (event) => {
-              if (event.key !== 'Enter') return
-              // 输入法选词时的 Enter 是确认候选词，不是发送。
-              if (event.nativeEvent?.isComposing || event.isComposing) return
-              // Enter 发送；Shift/⌘/Ctrl+Enter 换行，和 DSH 的 fixed.newline 一致。
-              if (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return
-              event.preventDefault()
-              submit()
-            },
-          }),
+          // 输入区和占位提示叠在一个定位上下文里：提示是绝对定位的一行字，
+          // 不参与 textarea 的排版，所以空着的时候输入区就是干干净净的 36px。
+          h(
+            'div',
+            { className: 'cxm-input-wrap' },
+            h('textarea', {
+              ref: inputRef,
+              className: 'cxm-textarea',
+              rows: 1,   // 空时只占一行，和 DSH 的 min-height:36px 对应；不写会默认 2 行
+              value: draft,
+              'aria-label': t('reply.placeholder'),
+              onChange: (event) => setDraft(event.target.value),
+              onKeyDown: (event) => {
+                if (event.key !== 'Enter') return
+                // 输入法选词时的 Enter 是确认候选词，不是发送。
+                if (event.nativeEvent?.isComposing || event.isComposing) return
+                // Enter 发送；Shift/⌘/Ctrl+Enter 换行，和 DSH 的 fixed.newline 一致。
+                if (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return
+                event.preventDefault()
+                submit()
+              },
+            }),
+            // 只在真的空着的时候画提示（DSH 的 showPlaceholder 也是 draft === ''）。
+            draft === ''
+              ? h('div', { className: 'cxm-placeholder', 'aria-hidden': 'true' }, t('reply.placeholder'))
+              : null,
+          ),
           // 卡片里那一行控件，和 DSH 的 .uV2eYG_row 一致：左边「+」，右边模型
           // 选择器 + 发送键，两端对齐。
           h(
@@ -2429,12 +2478,15 @@ button.cxm-files-head:focus-visible{outline:none;
                       `${formatTokens(tokensUsed)} tok`,
                     ),
                     showCache
-                      ? h('span', { className: 'cxm-stat-sep', 'aria-hidden': 'true' }, '·')
+                      ? h('span', {
+                          className: 'cxm-stat-sep cxm-stat-cache',
+                          'aria-hidden': 'true',
+                        }, '·')
                       : null,
                     showCache
                       ? h(
                           'span',
-                          { className: 'cxm-stat-label' },
+                          { className: 'cxm-stat-label cxm-stat-cache' },
                           t('stats.cacheHit', { percent: cacheHit }),
                         )
                       : null,
