@@ -802,7 +802,10 @@ button.cxm-files-head:focus-visible{outline:none;
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat:no-repeat;background-position:right 4px center;
   background-size:12px 12px;color:var(--dsw-alias-label-secondary);
-  font-family:inherit;font-size:13px;line-height:20px;font-weight:500;
+  font-family:inherit;font-size:13px;font-weight:500;
+  /* 原生 select 会把文字在 28px 里垂直居中，span 不会：行高给满 28px 才对得上，
+     否则文字比箭头高 4px，看着像箭头掉下去了。 */
+  line-height:28px;
   white-space:nowrap;text-overflow:ellipsis;overflow:hidden;cursor:default;
   appearance:none}
 /* 底部按钮行：DSH 的 .uV2eYG_dock，左右两端对齐由 .cxm-card-row 负责，
@@ -1272,11 +1275,13 @@ button.cxm-files-head:focus-visible{outline:none;
         Glyph,
         null,
         h('rect', {
-          x: 5.5, y: 5.5, width: 8, height: 8, rx: 1.6,
+          x: 2.5, y: 5.5, width: 8, height: 8, rx: 1.6,
           stroke: 'currentColor', strokeWidth: 1.3,
         }),
+        // 后面那张纸露在右上角：DSH 的图标是「前左下、后右上」，和 lucide 的
+        // copy 正好左右相反，照 DSH 的样子镜像过来。
         h('path', {
-          d: 'M10.5 5.5v-1a1.6 1.6 0 0 0-1.6-1.6H4a1.6 1.6 0 0 0-1.6 1.6v5.4A1.6 1.6 0 0 0 4 11.5h1',
+          d: 'M5.5 5.5v-1a1.6 1.6 0 0 1 1.6-1.6H12a1.6 1.6 0 0 1 1.6 1.6v5.4A1.6 1.6 0 0 1 12 11.5h-1',
           stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round',
         }),
       )
