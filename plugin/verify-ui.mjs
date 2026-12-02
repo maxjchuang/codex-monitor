@@ -703,6 +703,28 @@ const checks = [
       && fileRows[0].includes('grid.tsx') && fileRows[0].includes('+65')
       && fileRows[0].includes('-35')
   })()],
+  // DSH 的文件行显示相对工作区的路径（resolveWorkspacePath 的结果），不是绝对路径。
+  ['file rows show paths relative to the session workspace', (() => {
+    // 必须以相对路径开头：短路径会变成「…/src/view/grid.tsx」，那就不是相对路径了。
+    return fileRows.length > 0
+      && fileRows[0].startsWith('src/view/grid.tsx')
+      && !fileRows[0].includes('/p/base-ui')
+  })()],
+  // 跨仓库改的文件落不到 cwd 下面，保留末尾几段，别把文件名截掉。
+  ['a file outside the workspace keeps its last segments', (() => {
+    const agent = statusPayload.data.transcript.find((e) => e.changes)
+    const saved = agent.changes
+    // 两个文件：单文件会走 data-single 分支，不出清单。
+    agent.changes = { added: 2, deleted: 0, files: [
+      { path: '/elsewhere/repo/a/b/c/d.tsx', kind: 'update', added: 1, deleted: 0 },
+      { path: '/p/base-ui/src/e.ts', kind: 'update', added: 1, deleted: 0 },
+    ] }
+    remountAndRender()
+    const row = fileRows[0] ?? ''
+    agent.changes = saved
+    remountAndRender()
+    return row.includes('…/b/c/d.tsx')
+  })()],
   // 收起时说的是「全部 N 个文件」，不是「展开 N 个」：DSH 用 changes.all。
   ['a folded card offers the full file count', (() => {
     const toggle = classes.filter((c) => c === 'cxm-files-toggle')

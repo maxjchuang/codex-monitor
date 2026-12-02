@@ -300,6 +300,17 @@ window.__ModuleLoader__.load({
       if (parts.length <= 3) return parts.join('/')
       return '…/' + parts.slice(-3).join('/')
     }
+    // DSH 显示的是相对工作区的完整路径（resolveWorkspacePath 的结果），靠 CSS 末尾省略。
+    // Codex 的 fileChange 给的是绝对路径，所以能落到 cwd 下面就先去掉前缀；
+    // 落到外面的（跨仓库改动）保留末尾几段，免得被截掉文件名。
+    const displayPath = (cwd, path) => {
+      const p = String(path || '')
+      const root = String(cwd || '').replace(/[\\/]+$/, '')
+      if (root && (p === root || p.startsWith(root + '/'))) {
+        return p === root ? '' : p.slice(root.length + 1)
+      }
+      return p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p) ? shortPath(p) : p
+    }
     const STATE_TOKEN = {
       running: 'business',
       waiting: 'warn',
@@ -600,7 +611,8 @@ button.cxm-files-head:focus-visible{outline:none;
 .cxm-files-tile{display:grid;flex:none;place-items:center;box-sizing:border-box;
   width:40px;height:40px;border:.5px solid var(--dsw-alias-border-l1);
   border-radius:10px;background:var(--dsw-alias-card-tile-fill);
-  color:var(--dsw-alias-state-business-primary)}
+  /* DSH 的 FileTypeIcon(kind="code") 恒用 deepseek-500，不随主题换成 400。 */
+  color:var(--dsw-static-deepseek-500)}
 .cxm-files-titles{display:flex;flex:1;flex-direction:column;min-width:0}
 .cxm-files-title{overflow:hidden;font-size:13px;font-weight:500;line-height:20px;
   text-overflow:ellipsis;white-space:nowrap}
@@ -614,7 +626,7 @@ button.cxm-files-head:focus-visible{outline:none;
 .cxm-files-row{display:flex;align-items:center;justify-content:space-between;gap:10px;
   box-sizing:border-box;width:100%;min-width:0;min-height:24px;margin:0;
   padding:7px 18px 7px 14px;border:0;background:transparent;
-  color:var(--dsw-alias-label-tertiary);cursor:pointer;
+  color:var(--dsw-alias-label-tertiary);cursor:default;
   font-family:var(--ds-font-family-code);font-size:11px;line-height:18px;text-align:left}
 @media (hover:hover){
   .cxm-files-row:hover{background:var(--cxm-changes-hover)}
@@ -1394,7 +1406,7 @@ button.cxm-files-head:focus-visible{outline:none;
      * 界面上不该把它画成一行命令，而是一张卡片：标题 + 汇总增删，展开后逐文件。
      */
     const COLLAPSED_FILE_ROWS = 4
-    function ChangedFiles({ t, changes }) {
+    function ChangedFiles({ t, changes, cwd }) {
       const [open, setOpen] = useState(false)
       const files = changes?.files ?? []
       if (files.length === 0) return null
@@ -1430,9 +1442,11 @@ button.cxm-files-head:focus-visible{outline:none;
           h(
             'svg',
             { width: 20, height: 20, viewBox: '0 0 20 20', fill: 'none', focusable: 'false' },
+            // DSH 的文件类型图标是「实心圆角方块 + 白色字形」，不是一个描边符号。
+            h('rect', { x: 1.5, y: 1.5, width: 17, height: 17, rx: 5, fill: 'currentColor' }),
             h('path', {
-              d: 'M7.4 5.6 4.6 10l2.8 4.4M12.6 5.6 15.4 10l-2.8 4.4',
-              stroke: 'currentColor', strokeWidth: 1.5,
+              d: 'M7.5 7.3 5.1 10.1l2.4 2.8M12.5 7.3l2.4 2.8-2.4 2.8M11.4 7.1 8.6 13.1',
+              stroke: 'var(--dsw-alias-label-on-color)', strokeWidth: 1.4,
               strokeLinecap: 'round', strokeLinejoin: 'round',
             }),
           ),
@@ -1465,7 +1479,7 @@ button.cxm-files-head:focus-visible{outline:none;
                   h(
                     'div',
                     { className: 'cxm-files-row', title: file.path },
-                    h('span', { className: 'cxm-files-path' }, shortPath(file.path)),
+                    h('span', { className: 'cxm-files-path' }, displayPath(cwd, file.path)),
                     h(
                       'span',
                       { className: 'cxm-files-rowcounts' },
@@ -2194,7 +2208,7 @@ button.cxm-files-head:focus-visible{outline:none;
       )
     }
 
-    function Entry({ t, entry }) {
+    function Entry({ t, entry, cwd }) {
       // 点缩略图放大看。放在这里而不是全局，是因为一次只会展开一张。
       const [zoom, setZoom] = useState(null)
       // 复制成功要当场给个反馈（勾），否则用户不知道点没点上。
@@ -2277,7 +2291,7 @@ button.cxm-files-head:focus-visible{outline:none;
             )
           : null,
         // 改过的文件挂在答复下面，和 DSH 一样是这一轮的产出，不是一条命令。
-        entry.changes ? h(ChangedFiles, { t, changes: entry.changes }) : null,
+        entry.changes ? h(ChangedFiles, { t, changes: entry.changes, cwd }) : null,
         mine
           ? h(
               'div',
@@ -2649,7 +2663,7 @@ button.cxm-files-head:focus-visible{outline:none;
                 : h(
                     'div',
                     { className: 'cxm-flow' },
-                    entries.map((entry, index) => h(Entry, { key: index, t, entry })),
+                    entries.map((entry, index) => h(Entry, { key: index, t, entry, cwd: detail?.cwd })),
                   ),
         ),
         deliveryFailed
