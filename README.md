@@ -1,15 +1,30 @@
 # codex-monitor
 
-Watch and drive the **Codex desktop app** on your machine — from a DSH sidebar panel, or
-from the command line.
+Watch and drive the **Codex desktop app** on your machine — from a DSH sidebar panel, or from the
+command line.
 
-Codex runs long tasks in several windows at once. This tool answers three questions without
-you switching between them: which sessions are still running, what each one is doing right now,
-and — the one that actually bites — **which one is blocked waiting for your answer**.
+Codex runs long tasks in several windows at once. This tool answers three questions without you
+switching between them: which sessions are still running, what each one is doing right now, and —
+the one that actually bites — **which one is blocked waiting for your answer**.
 
 It can also send work into any existing session, or start a new one.
 
-![The Codex monitor panel](docs/panel.svg)
+![The Codex monitor page in DSH](docs/panel.png)
+
+## What you get
+
+- **A sidebar entry with a live badge.** A dot appears while any session waits for you, and the
+  count rides along in the row's accessible label. The badge keeps working while the panel is
+  closed.
+- **Every session in one list**, grouped by project, with Codex's own pinned group on top. Waiting
+  sessions float to the top with the pending question inline, so you can see what is being asked
+  without opening anything.
+- **The full conversation**, rendered the way DSH renders its own: Markdown with tables and code,
+  a collapsible “用时” (thinking time) block, the changed-files card with per-file counts, the model
+  and reasoning effort, and a status bar with turns, steps, tokens, cache hits and context use.
+- **A working composer.** Type and press Enter. Options Codex offered are listed as buttons that
+  *fill the box* — they never send on their own.
+- **It fits on a phone.** Below 768px the session list becomes a drawer and the composer stays put.
 
 ## Two front ends, one implementation
 
@@ -18,26 +33,25 @@ It can also send work into any existing session, or start a new one.
 | **DSH plugin** (`plugin/`) | A left-sidebar entry with a live badge, plus a full page listing every session. No terminal needed. |
 | **CLI** (`codex_ctl.py`) | The same data as text/JSON, for scripting and for agents. |
 
-Both are thin adapters over `codex_ctl.py`. That is deliberate: an earlier version kept two
-copies of the liveness logic and they drifted apart, so the UI and the CLI disagreed about
-whether the same session was running. There is now exactly one implementation, and the plugin
-prefers the repo-root script when it is present.
+Both are thin adapters over `codex_ctl.py`. That is deliberate: an earlier version kept two copies
+of the liveness logic and they drifted apart, so the UI and the CLI disagreed about whether the
+same session was running. There is now exactly one implementation, and the plugin prefers the
+repo-root script when it is present.
 
 ## Why this exists
 
 Codex's own status fields are not trustworthy for this:
 
-- The desktop app persists an **in-flight turn as `interrupted`**, so `turn.status` says
-  "stopped" while the agent is happily running.
+- The desktop app persists an **in-flight turn as `interrupted`**, so `turn.status` says “stopped”
+  while the agent is happily running.
 - The `inProgress` flag in `thread_history_1.sqlite` **lags by minutes**.
 
 Using either alone gives wrong answers, so `live_state` weighs them in a deliberate order:
 
 1. **A pending question wins** — Codex has genuinely stopped, whatever the timestamps say.
 2. **A terminal `turn.status`** (`completed` / `failed`) is final — no heartbeat can override it.
-   This ordering matters: in practice almost every completed turn has its last activity well
-   under the heartbeat window, so letting the heartbeat win would report finished work as
-   still running.
+   This ordering matters: in practice almost every completed turn has its last activity well under
+   the heartbeat window, so letting the heartbeat win would report finished work as still running.
 3. **`inProgress`** means running.
 4. Only `interrupted`/unknown falls back to the **activity heartbeat**, with a deliberately wide
    window: long commands and sub-agents routinely go quiet for minutes without being stuck.
@@ -46,41 +60,71 @@ Using either alone gives wrong answers, so `live_state` weighs them in a deliber
 
 ### Install
 
-```bash
-# from the repo root
-dsh plugin install ./plugin
-```
+In DSH: **Settings → Plugins → Add plugin**, pick the `plugin/` directory from this repo, enable
+**Codex monitor**, then reload the page (or restart the app). A terminal-style icon appears in the
+left sidebar.
 
-Then enable **Codex monitor** in Settings → Plugins and restart the app. A terminal-style icon
-appears in the left sidebar.
+The bundle is a local directory, so it is registered as a `link:` dependency of the profile and
+edits under `plugin/` are live after a reload. `sync-plugin.sh` mirrors `codex_ctl.py` into
+`plugin/` — the plugin has to carry its own copy to install standalone.
 
-### What it does
+### The session list
 
-- **Sidebar badge** — a dot appears while any session is waiting for you. It keeps working when
-  the panel is closed, because the badge styles live in `document.head`, not in the page tree.
-- **Waiting count in the label** — screen readers cannot see the glyph (the sidebar marks icon
-  subtrees `aria-hidden`), so the count is also carried in the row's accessible label.
-- **Session list** — state, project, title, latest action, and the pending question inline.
-  Waiting sessions sort to the top and get a warning-coloured border.
-- **Detail on expand** — model, directory, thread id, and the last few actions.
-- **Reply / dispatch** — type into the box, press Send. Options Codex offered are listed as
-  buttons that *fill the box*; they never send on their own.
-- **Polling** — every 5s while something is running or you are typing, otherwise every 30s;
-  paused while the tab is hidden, and aborted on unmount.
+- Grouped by project, with the pinned group first; switch to **按最近** (recent) for a flat list.
+- A coloured state dot per row: running, waiting for you, finished, failed.
+- Waiting rows show Codex's question inline, and sort above everything else.
+- Archived sessions are hidden, exactly as in Codex's own sidebar.
+- Scroll to the bottom to load more; the page opens on the session you were last reading.
+
+### Sending work
+
+- Enter sends, Shift+Enter inserts a newline. Messages append a new turn — they never interrupt one
+  that is already running.
+- Your message appears immediately with a spinner, and turns into a red `!` if it did not get
+  through. Nothing is fire-and-forget: a failed send leaves your text in the box.
+- Receipts are shown **in the status bar only**, never as fake bubbles in the transcript.
+
+### How a message actually reaches Codex
+
+Whoever holds the session decides the route — this is the part that used to be wrong:
+
+| The session is held by | What the plugin does |
+|---|---|
+| the Codex desktop app | hands the message to it with `codex queue --thread <id> --message <text>`, so the app receives and runs it exactly as if you typed there |
+| nobody | spawns a detached `codex_ctl.py` process that resumes the thread and pushes the turn; HTTP returns immediately, the work survives a server restart |
+| another process | refuses with 409 and a plain-language reason: *“这个会话正被别的进程占着，现在发不进去。等它那一轮结束再发。”* |
+
+There is no internal queue any more. An earlier version queued into its own SQLite file and waited
+for the writer lock; that meant a message could sit invisible for minutes, and it duplicated a
+queue Codex already has. Now the plugin only reports what actually happened.
+
+`codex queue` exits `0` even when it fails — only an `Error:` line distinguishes failure — so the
+`Queued message <id> for thread <id>.` receipt is parsed, not assumed. A timeout or a receipt for a
+different thread is reported as *possibly queued* (HTTP 202, “确认一下，不要重复发送”) and is
+**never** resent automatically.
+
+A dispatch record is written to `~/.codex-monitor/dispatches/<thread>.json` *before* the message is
+queued. A background pump then matches the message body in the transcript and moves it through
+`queued → running → completed / failed`, which is what the status bar shows. Nothing is appended to
+the message itself: markers like `[cxm:…]` used to leak into the user's own Codex window as
+garbage, and are stripped at read time if an old one is still around.
 
 ### Design notes
 
-- **Dispatch appends a turn.** It does not interrupt whatever is running; the message queues.
-- **The plugin does not answer for you.** It surfaces options so you can decide.
-- **Sends are confirmed, not assumed.** The host waits for the real result and returns 502 with
-  Codex's error if the turn was refused — the draft stays in the box. An earlier version
-  fire-and-forgot the request, so a failed send still showed a green success and cleared what
-  you had typed.
-- **One resident `codex_ctl.py serve` child per app run.** This is load-bearing, not an
-  optimisation: an app-server dies with the process that spawned it, and Codex marks the
-  in-flight turn `interrupted` on the way out. Spawning one process per request killed every
-  dispatched turn within ~100 ms, so the work silently never ran. Keeping one app-server alive
-  across requests is what makes dispatch actually work.
+- **The plugin does not answer for you.** It surfaces the options so you can decide.
+- **Dispatch outlives the server.** Reads go through one resident `codex_ctl.py serve` child per app
+  run. A dispatched turn runs in a process detached from it, because an app-server dies with the
+  process that spawned it and Codex then marks the in-flight turn `interrupted` on the way out —
+  which looked like “I sent work and the task stopped by itself”.
+- **Polling** — every 5s while something is running or you are typing, otherwise every 30s; paused
+  while the tab is hidden, aborted on unmount.
+
+## Mobile
+
+The same page at phone width: the list becomes a drawer, the composer and status bar stay pinned to
+the bottom. Below 480px the stats also drop the cache-hit segment so the rest fits on one line.
+
+<img src="docs/panel-mobile.png" alt="The Codex monitor page at phone width" width="320">
 
 ## CLI
 
@@ -95,8 +139,8 @@ python3 codex_ctl.py serve                      # long-lived JSON server used by
 ```
 
 `list --json`, `status --json`, and `send --json` emit machine-readable output. `send --json`
-reports refusal as `{"ok": false, "error": ...}` on a non-zero exit, which is what lets the UI
-tell a real dispatch from a failed one.
+reports refusal as `{"ok": false, "error": …}` on a non-zero exit, which is what lets the UI tell a
+real dispatch from a failed one.
 
 Sample `list` output:
 
@@ -112,26 +156,28 @@ Sample `list` output:
 
 ## How it works
 
-Two channels, because neither is sufficient alone:
+Three channels, because no single one is enough:
 
 | Channel | Source | Used for |
 |---|---|---|
-| Control | `codex app-server` over JSON-RPC stdio | listing sessions, sending turns, turn status |
-| Telemetry | `~/.codex/thread_history_1.sqlite` | live actions: commands run, files changed, sub-agents, heartbeat |
+| Control | `codex queue` for app-owned sessions, otherwise `codex app-server` over JSON-RPC stdio | sending turns |
+| Listing | `~/.codex/state_5.sqlite` (read-only) | sessions, titles, projects, pinning, model, archived flag |
+| Telemetry | `~/.codex/thread_history_1.sqlite` (read-only) | live actions: commands run, files changed, sub-agents, questions, heartbeat |
 
-Both read the same `~/.codex` store the desktop app uses, so what you see here is what you see
-in the Codex window.
+All of it reads the same `~/.codex` store the desktop app uses, so what you see here is what you
+see in the Codex window.
 
 ### Why not `codex app-server proxy`
 
-`proxy` attaches to the shared daemon, but it fails with `Broken pipe` when the CLI and the
-desktop app bundle different Codex versions (e.g. CLI 0.167 vs. bundled 0.171). Each long-lived
-server therefore spawns its own `app-server --listen stdio://`. It shares the same store and can
-append to the same thread; the cost is roughly 2 seconds of startup, paid once per app run.
+`proxy` attaches to the shared daemon, but it fails with `Broken pipe` when the CLI and the desktop
+app bundle different Codex versions (e.g. CLI 0.167 vs. bundled 0.171). Each long-lived server
+therefore spawns its own `app-server --listen stdio://`. It shares the same store and can append to
+the same thread; the cost is roughly 2 seconds of startup, paid once per app run.
 
 Because that app-server holds a writer lock on a thread it is driving, a CLI `send` to the same
-thread while the panel is open fails with `already has an active writer`. Use the panel, or
-close it first.
+thread while such a server is alive fails with `already has an active writer`. That is the 409 case
+above — the plugin reports it instead of queueing behind it. Sessions the desktop app owns never hit
+this path: they go through `codex queue`.
 
 ## Requirements
 
@@ -142,16 +188,20 @@ close it first.
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests -v   # 19 tests, no Codex needed
-node plugin/verify-ui.mjs                  # renders the panel from a fixture payload
+python3 -m unittest discover -s tests -v      # 157 tests, no Codex needed
+cd plugin && node verify-ui.mjs               # 76 render/structure checks
+cd plugin && node verify-markdown.mjs         # 21 Markdown checks
+cd plugin && node preview.mjs /tmp/panel.png  # render the page from a fixture payload
 ```
 
 The Python suite builds throwaway SQLite fixtures shaped like Codex's own tables and covers the
-liveness ordering, question detection, and item parsing. It never launches Codex.
+liveness ordering, question detection, item parsing, the `codex queue` receipt parsing and the
+dispatch reconcile. It never launches Codex.
 
-`verify-ui.mjs` is an offline render harness, not a browser test: it proves the module factory
-registers its slots and that the page turns a payload into the expected copy. It cannot confirm
-visual layout.
+`verify-ui.mjs` is an offline harness, not a browser test: it proves the module factory registers
+its slots and that the page turns a payload into the expected copy. The screenshots in this README
+come from `preview.mjs`, which renders the same markup with the CSS extracted verbatim from
+`client.js`, so they cannot drift from what ships.
 
 ## Layout
 
@@ -159,25 +209,37 @@ visual layout.
 codex_ctl.py          # the implementation: CLI, JSON, and the resident server
 plugin/               # the DSH plugin (host + client halves)
   index.js            #   spawns codex_ctl.py serve, proxies HTTP routes
-  client.js           #   sidebar entry + panel page
+  client.js           #   sidebar entry + panel page + all of the CSS
   locale/             #   Plugin Manager copy (zh/en)
+  preview.mjs         #   renders the page to a PNG from a fixture
+  verify-ui.mjs       #   offline checks for the plugin's structure and copy
 sync-plugin.sh        # mirrors codex_ctl.py into plugin/ for standalone installs
+docs/                 # README images and the UI design notes
+tests/                # the Python suite
 ```
+
+## Privacy and safety
+
+- **Read-only on Codex data.** Both SQLite files are opened with `mode=ro`; no schema changes, no
+  new indexes, no writes. The only thing this tool writes outside its own source tree is
+  `~/.codex-monitor/` (dispatch receipts).
+- **Nothing leaves the machine.** The plugin talks to `codex_ctl.py` on localhost and nothing else.
+- **Sessions are never deleted, archived or renamed**, and Codex's configuration is never touched.
+- **Questions are never answered for you.** Options fill the composer; you press send.
 
 ## Known limits
 
-- `send` **appends a turn**; it does not interrupt a running one. Messages queue behind it.
-- Read and dispatch only. Sessions are never deleted and Codex config is never modified.
-- It will not answer Codex's questions for you — options are surfaced, you decide.
-- Status reflects Codex's local store; sessions driven from another machine's daemon will not
-  appear.
-- The panel's visual layout has not been verified in a real browser; only the data path and the
-  rendered component tree have been checked.
+- `send` **appends a turn**; it does not interrupt a running one.
+- Status reflects the local Codex store; sessions driven from another machine will not appear.
+- macOS only: writer-lock detection uses `lsof` and `ps` against `ChatGPT.app`/`Codex.app`.
+- A few deliberate deviations from DSH's own chat rows: the action row has a copy button but no
+  usage pill or branch icon, the attachment `+` is disabled (Codex owns attachments), and paths are
+  shown relative to the session's working directory rather than as absolute paths.
 
 ## Using it as a DSH skill
 
-The `SKILL.md` in this repo registers the CLI as a [DeepSeek Harness](https://github.com/deepseek-ai)
-skill so an agent can call it directly. Copy the directory to `~/.agents/skills/codex-monitor/`.
+`SKILL.md` registers the CLI as a [DeepSeek Harness](https://github.com/deepseek-ai) skill so an
+agent can call it directly. Copy this directory to `~/.agents/skills/codex-monitor/`.
 
 ## License
 

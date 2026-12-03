@@ -127,12 +127,12 @@ globalThis.document = {
 }
 
 const sessions = [
-  { id: 'aaa', cwd: '/p/base-ui', project: 'base-ui', title: '修 GridView', model: 'm',
+  { id: 'aaa', cwd: '/p/my-app', project: 'my-app', title: '修 表格组件', model: 'm',
     updatedAt: 1795431200, state: 'waiting', activityAgeSec: 12,
     question: '是否删除空白子记录？',
     questions: [{ title: '是否删除空白子记录？', options: ['删除这条临时记录', '保留测试记录'] }],
     lastAction: { label: '提问', detail: '等待确认' } },
-  { id: 'bbb', cwd: '/p/faster', project: 'faster', title: '讨论设计', model: 'm',
+  { id: 'bbb', cwd: '/p/api-server', project: 'api-server', title: '讨论设计', model: 'm',
     updatedAt: 1795431100, state: 'running', activityAgeSec: 3, question: null, questions: [],
     lastAction: { label: '思考', detail: '推理中' } },
   // 置顶会话：pinned 为 true，组内顺序由 pinnedPosition 决定。
@@ -149,7 +149,7 @@ const statePayload = {
 const statusPayload = {
   ok: true,
   data: {
-    id: 'aaa', cwd: '/p/base-ui', project: 'base-ui', title: '修 GridView', model: 'm',
+    id: 'aaa', cwd: '/p/my-app', project: 'my-app', title: '修 表格组件', model: 'm',
     reasoningEffort: 'medium',
     updatedAt: 1795431200, state: 'waiting', activityAgeSec: 12,
     questions: sessions[0].questions,
@@ -161,14 +161,14 @@ const statusPayload = {
     stats: { turns: 10, steps: 270, tokensUsed: 33200000,
       cacheHitPercent: 99.7, contextPercent: 20 },
     transcript: [
-      { role: 'user', at: 1795431000, text: '帮我修一下 GridView 的空行。' },
+      { role: 'user', at: 1795431000, text: '帮我修一下 表格组件 的空行。' },
       // 贴图的用户消息：图片要在气泡外面单独一行，文字照旧。
       { role: 'user', at: 1795431005, text: '这两个图标不对。',
         images: ['data:image/png;base64,iVBORw0KGgo='] },
       // 一轮的中间过程收在 work 块里，默认收起；最终答复单独露出。
       { role: 'work', at: 1795431025, durationMs: 389000, count: 3, entries: [
-        { role: 'agent', at: 1795431010, text: '我先看一下 `GridView` 的**组件实现**。' },
-        { role: 'action', at: 1795431020, label: '执行命令', text: "rg -n 'GridView' src" },
+        { role: 'agent', at: 1795431010, text: '我先看一下 `表格组件` 的**组件实现**。' },
+        { role: 'action', at: 1795431020, label: '执行命令', text: "rg -n '表格组件' src" },
         { role: 'action', at: 1795431025, label: '执行命令', text: 'npm test', count: 9,
           lastLabel: '执行命令', lastText: 'npm test' },
       ] },
@@ -178,11 +178,11 @@ const statusPayload = {
       // 一轮里改过的文件：后端已经合并好挂在答复上，界面上画成卡片。
       { role: 'agent', at: 1795431029, final: true, text: '改完了。',
         changes: { added: 84, deleted: 25, files: [
-          { path: '/p/base-ui/src/view/grid.tsx', kind: 'update', added: 65, deleted: 35 },
-          { path: '/p/base-ui/src/view/grid.less', kind: 'update', added: 43, deleted: 7 },
-          { path: '/p/base-ui/src/view/__tests__/grid.test.tsx', kind: 'update', added: 28, deleted: 3 },
-          { path: '/p/base-ui/src/view/story/grid.tsx', kind: 'update', added: 11, deleted: 0 },
-          { path: '/p/base-ui/src/view/controls.less', kind: 'update', added: 13, deleted: 0 },
+          { path: '/p/my-app/src/view/grid.tsx', kind: 'update', added: 65, deleted: 35 },
+          { path: '/p/my-app/src/view/grid.less', kind: 'update', added: 43, deleted: 7 },
+          { path: '/p/my-app/src/view/__tests__/grid.test.tsx', kind: 'update', added: 28, deleted: 3 },
+          { path: '/p/my-app/src/view/story/grid.tsx', kind: 'update', added: 11, deleted: 0 },
+          { path: '/p/my-app/src/view/controls.less', kind: 'update', added: 13, deleted: 0 },
         ] } },
       { role: 'agent', at: 1795431030, text: '要不要删除空白子记录？',
         final: true, questions: sessions[0].questions },
@@ -616,7 +616,7 @@ const checks = [
   ['attached image sits outside the bubble', shotInsideBubble === 0],
   ['left pane title translated', joined.includes('会话')],
   ['counts interpolated', joined.includes('3 个会话 · 1 正在跑 · 1 等你回复')],
-  ['both sessions listed', joined.includes('修 GridView') && joined.includes('讨论设计')],
+  ['both sessions listed', joined.includes('修 表格组件') && joined.includes('讨论设计')],
   // 置顶会话单独成组，组头叫「置顶」。
   ['pinned group has its own header', joined.includes('置顶')],
   // 置顶的那个不该同时出现在下面的项目分组里。
@@ -628,13 +628,13 @@ const checks = [
   ['auto-selected the top session', calls.some((u) => u.includes('status'))],
   ['transcript: load-more control offered when more exists',
     joined.includes('加载更早的消息')],
-  ['transcript: user message rendered', joined.includes('帮我修一下 GridView 的空行')],
+  ['transcript: user message rendered', joined.includes('帮我修一下 表格组件 的空行')],
   // 中间过程默认收起，正文里不该出现里面的内容，但「用时」那一行要在。
   ['refresh is an icon button, not text', refresh_is_icon_button()],
   ['work block: elapsed line shown', joined.includes('用时') && joined.includes('6 分钟')],
   ['work block: collapsed by default', !joined.includes('我先看一下') && !joined.includes('执行命令')],
   ['work block: click expands and collapses', work_expands()],
-  ['transcript: markdown inline code parsed', joined.includes('GridView') && !joined.includes('`GridView`')],
+  ['transcript: markdown inline code parsed', joined.includes('表格组件') && !joined.includes('`表格组件`')],
   ['transcript: markdown bold parsed', !joined.includes('**组件实现**')],
 
   ['transcript: pending question block', joined.includes('Codex 在等你回答')],
@@ -748,7 +748,7 @@ const checks = [
     // 必须以相对路径开头：短路径会变成「…/src/view/grid.tsx」，那就不是相对路径了。
     return fileRows.length > 0
       && fileRows[0].startsWith('src/view/grid.tsx')
-      && !fileRows[0].includes('/p/base-ui')
+      && !fileRows[0].includes('/p/my-app')
   })()],
   // 跨仓库改的文件落不到 cwd 下面，保留末尾几段，别把文件名截掉。
   ['a file outside the workspace keeps its last segments', (() => {
@@ -757,7 +757,7 @@ const checks = [
     // 两个文件：单文件会走 data-single 分支，不出清单。
     agent.changes = { added: 2, deleted: 0, files: [
       { path: '/elsewhere/repo/a/b/c/d.tsx', kind: 'update', added: 1, deleted: 0 },
-      { path: '/p/base-ui/src/e.ts', kind: 'update', added: 1, deleted: 0 },
+      { path: '/p/my-app/src/e.ts', kind: 'update', added: 1, deleted: 0 },
     ] }
     remountAndRender()
     const row = fileRows[0] ?? ''
@@ -777,7 +777,7 @@ const checks = [
     // 用夹具里的单文件卡单独渲染一次：临时替换 transcript 里的 changes。
     const agent = statusPayload.data.transcript.find((e) => e.changes)
     const saved = agent.changes
-    agent.changes = { added: 3, deleted: 1, files: [{ path: '/p/base-ui/src/a.ts', kind: 'update', added: 3, deleted: 1 }] }
+    agent.changes = { added: 3, deleted: 1, files: [{ path: '/p/my-app/src/a.ts', kind: 'update', added: 3, deleted: 1 }] }
     remountAndRender()
     const single = fileCards.find((c) => c.single === 'true')
     const ok = Boolean(single) && single.text.includes('已编辑 a.ts') && fileRows.length === 0

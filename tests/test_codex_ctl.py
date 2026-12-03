@@ -423,7 +423,7 @@ class TestThreadLocked(TempDbs):
 class TestStalledProjection(TempDbs):
     """Codex 的投影器会卡住，历史库追不上 rollout，最后几轮对话就看不见了。
 
-    Faster Agent 那个会话就是：rollout 被压缩重写后只有 2.1MB，但投影游标还停在
+    有的会话就是这样：rollout 被压缩重写后只有 2.1MB，但投影游标还停在
     21MB，于是它永远找不到新记录，缺了 5 轮对话（包括最后的答复）。
     """
 
@@ -1170,39 +1170,39 @@ class TestThreads(TempDbs):
         conn = sqlite3.connect(c.STATE_DB)
         conn.execute(
             "insert into threads (id,title,name,cwd,updated_at) "
-            "values ('a','请接手 GridView 任务。功能已经实现，接下来…','GridView 表格组件','/p',1)"
+            "values ('a','请接手表格组件任务。功能已经实现，接下来…','表格组件','/p',1)"
         )
         conn.commit()
         conn.close()
         row = c.latest_threads(5)[0]
-        self.assertEqual(c.clean_title(row["name"]), "GridView 表格组件")
+        self.assertEqual(c.clean_title(row["name"]), "表格组件")
 
     def test_project_name_comes_from_projects_table(self):
         """项目名取 projects.name，而不是目录名。"""
         conn = sqlite3.connect(c.STATE_DB)
-        conn.execute("insert into projects values ('p1','Bitable 组件库',0)")
-        conn.execute("insert into project_roots values ('p1','/Users/x/bitable/base-ui-component-lib')")
+        conn.execute("insert into projects values ('p1','组件库',0)")
+        conn.execute("insert into project_roots values ('p1','/Users/x/my-app')")
         conn.execute(
             "insert into threads (id,title,cwd,updated_at) "
-            "values ('a','t','/Users/x/bitable/base-ui-component-lib/packages/grid',1)"
+            "values ('a','t','/Users/x/my-app/packages/grid',1)"
         )
         conn.commit()
         conn.close()
         row = c.latest_threads(5)[0]
-        self.assertEqual(row["projectName"], "Bitable 组件库")
+        self.assertEqual(row["projectName"], "组件库")
 
     def test_project_resolves_from_nested_subdirectory(self):
         """会话在项目子目录里时也要归到这个项目。"""
         conn = sqlite3.connect(c.STATE_DB)
-        conn.execute("insert into projects values ('p1','Faster',3)")
-        conn.execute("insert into project_roots values ('p1','/Users/x/faster')")
+        conn.execute("insert into projects values ('p1','api-server',3)")
+        conn.execute("insert into project_roots values ('p1','/Users/x/api-server')")
         conn.execute(
             "insert into threads (id,title,cwd,updated_at) "
-            "values ('a','t','/Users/x/faster/src/deep/nested',1)"
+            "values ('a','t','/Users/x/api-server/src/deep/nested',1)"
         )
         conn.commit()
         conn.close()
-        self.assertEqual(c.latest_threads(5)[0]["projectName"], "Faster")
+        self.assertEqual(c.latest_threads(5)[0]["projectName"], "api-server")
 
     def test_empty_threads_are_hidden(self):
         """有 turn 但没有任何内容的空壳会话不显示。"""

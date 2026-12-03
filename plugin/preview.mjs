@@ -228,7 +228,7 @@ const dark = {
 }
 
 const pinned = [
-  ['GridView 表格组件', '18:53', 'waiting', '是否按东八区重新解析？'],
+  ['修复表格空行', '18:53', 'waiting', '是否按东八区重新解析？'],
   ['接入 MCP', '18:51', 'running', null],
 ]
 
@@ -238,15 +238,15 @@ const pinnedTitles = new Set(pinned.map((r) => r[0]))
 const MODE = process.argv[3] === 'recent' ? 'recent' : 'project'
 
 const groups = [
-  ['bitable-sdk', [
+  ['design-system', [
     ['修复底部栏未渲染', '18:40', 'running', null],
-    ['定位双向关联字段显示为空', '17:22', 'stopped', null],
+    ['定位筛选条件显示为空', '17:22', 'stopped', null],
   ]],
-  ['Bitable 组件库', [
+  ['组件库', [
     ['拉取 develop 启动 Storybook', '16:03', 'done', null],
   ]],
-  ['faster', [
-    ['Faster Agent', '15:12', 'done', null],
+  ['api-server', [
+    ['修复登录态过期', '15:12', 'done', null],
   ]],
 ]
 
@@ -351,7 +351,7 @@ const agent1 = [
   '',
   '改动如下：',
   '',
-  '- `--gridview-border`: `border-l2` → `border-l3`',
+  '- `--table-border`: `border-l2` → `border-l3`',
   '- 悬停态单独用 **`border-l4`**，不再复用默认态',
   '- 顺带修掉 `hover` 影响相邻元素的问题',
   '',
@@ -371,7 +371,7 @@ const listOpen = variant === 'collapsed' || variant.startsWith('mobile') || vari
 const drawer = variant.startsWith('mobile') || variant === 'drawer' || variant === 'drawer-closed' ? 'true' : 'false'
 // Chrome headless 的 viewport 最小就是 500px，窗口设更小只会裁掉右边，
 // 截出来的图看着像溢出，其实页面本身没问题。
-const size = variant.startsWith('mobile') || variant.startsWith('drawer') ? '500,900' : '1200,760'
+const size = process.argv[4] || (variant.startsWith('mobile') || variant.startsWith('drawer') ? '500,900' : '1200,760')
 // 用真实截图当样例，免得预览里是个占位方块。
 // 预览用的样例图放在 docs/ 里，别引用本机临时目录（别人跑不起来）。
 const SHOT = (() => {
@@ -418,8 +418,8 @@ body{margin:0;background:var(--dsw-alias-bg-base)}
         </svg>
       </button>
       <div class="cxm-chat-titles">
-        <h2 class="cxm-chat-name">修 GridView 空行</h2>
-        <div class="cxm-chat-meta">base-ui · gpt-5-codex · 01a1f73c</div>
+        <h2 class="cxm-chat-name">修表格空行</h2>
+        <div class="cxm-chat-meta">design-system · gpt-5-codex · 01a1f73c</div>
       </div>
       <div class="cxm-chat-side">
         <span class="cxm-chip" data-tone="warn">等你回答</span>
@@ -451,10 +451,10 @@ body{margin:0;background:var(--dsw-alias-bg-base)}
               </span>
             </button>
             <ul class="cxm-files-list">
-              <li><div class="cxm-files-row"><span class="cxm-files-path">packages/grid/src/view/grid.tsx</span><span class="cxm-files-rowcounts"><span class="cxm-files-added">+65</span><span class="cxm-files-deleted">-35</span></span></div></li>
-              <li><div class="cxm-files-row"><span class="cxm-files-path">packages/grid/src/view/grid.less</span><span class="cxm-files-rowcounts"><span class="cxm-files-added">+43</span><span class="cxm-files-deleted">-7</span></span></div></li>
-              <li><div class="cxm-files-row"><span class="cxm-files-path">packages/grid/src/__tests__/grid.test.tsx</span><span class="cxm-files-rowcounts"><span class="cxm-files-added">+28</span><span class="cxm-files-deleted">-3</span></span></div></li>
-              <li><div class="cxm-files-row"><span class="cxm-files-path">packages/grid/src/story/grid.tsx</span><span class="cxm-files-rowcounts"><span class="cxm-files-added">+11</span><span class="cxm-files-deleted">-0</span></span></div></li>
+              <li><div class="cxm-files-row"><span class="cxm-files-path">packages/table/src/view/table.tsx</span><span class="cxm-files-rowcounts"><span class="cxm-files-added">+65</span><span class="cxm-files-deleted">-35</span></span></div></li>
+              <li><div class="cxm-files-row"><span class="cxm-files-path">packages/table/src/view/table.less</span><span class="cxm-files-rowcounts"><span class="cxm-files-added">+43</span><span class="cxm-files-deleted">-7</span></span></div></li>
+              <li><div class="cxm-files-row"><span class="cxm-files-path">packages/table/src/__tests__/table.test.tsx</span><span class="cxm-files-rowcounts"><span class="cxm-files-added">+28</span><span class="cxm-files-deleted">-3</span></span></div></li>
+              <li><div class="cxm-files-row"><span class="cxm-files-path">packages/table/src/story/table.tsx</span><span class="cxm-files-rowcounts"><span class="cxm-files-added">+11</span><span class="cxm-files-deleted">-0</span></span></div></li>
             </ul>
             <button class="cxm-files-toggle" aria-expanded="false"><span>全部 5 个文件</span><span class="cxm-files-chevron" style="display:inline-flex"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" focusable="false"><path d="M3.5 5.5 7 9l3.5-3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span></button>
           </div>

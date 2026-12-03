@@ -61,7 +61,7 @@ def db(path):
 def projects_by_root():
     """项目显示名与它覆盖的目录。
 
-    Codex 的侧栏显示的是 projects.name（可以是「Bitable 组件库」这种自定义名），
+    Codex 的侧栏显示的是 projects.name（可以是「组件库」这种自定义名），
     而不是目录名。一个项目可以挂多个根目录，所以这里建的是 root -> 项目 的映射。
     threads.project_id 在库里普遍为空，因此归属只能按 cwd 反查 project_roots。
     """
@@ -521,7 +521,7 @@ def projection_stalled(thread_id, rollout_path):
     正常情况下投影游标就等于 rollout 文件的字节数——每个会话都精确相等。有两种
     卡法，都只能自己去 rollout 里把后面的对话补出来：
 
-    1. 游标远大于文件大小。rollout 被压缩重写过（Faster Agent 那个会话就是），
+    1. 游标远大于文件大小。rollout 被压缩重写过（有的会话就是这样），
        投影器按旧偏移找不到新记录，于是永远停在那儿。
     2. 游标小于文件大小但追不上。投影器没在跑、或者跑到一半死了，rollout 一直在
        写、历史库一直不动。AgentPlan 那个会话就这样落后了 14MB（79.5%），
@@ -1318,7 +1318,7 @@ def clip(text, n=110):
 def clean_title(text, n=80):
     """把一条消息压成适合列表显示的一行标题。
 
-    Codex 的 threads.name 是干净的短名（「GridView 表格组件」），但它只覆盖了
+    Codex 的 threads.name 是干净的短名（「表格组件」），但它只覆盖了
     一部分会话；其余只能退回首条消息，而那条消息常带换行、代码块和 markdown 标记。
     这里去掉围栏和行内标记，再折成单行。
     """

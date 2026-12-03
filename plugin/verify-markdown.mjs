@@ -48,7 +48,7 @@ const check = (name, ok) => checks.push([name, ok])
 const inline = (s) => flat(renderMarkdown(s, h))
 
 // ── inline ───────────────────────────────────────────────────────────────────
-check('inline code', inline('已更新 `GridView` 组件。') === '已更新 [code:GridView] 组件。')
+check('inline code', inline('已更新 `表格组件` 组件。') === '已更新 [code:表格组件] 组件。')
 check('bold', inline('这里是**重点**内容。') === '这里是**重点**内容。')
 check('italic', inline('这是*斜体*。') === '这是_斜体_。')
 check('strikethrough', inline('~~废弃~~') === '~~废弃~~')
