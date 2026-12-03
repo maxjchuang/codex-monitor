@@ -493,8 +493,10 @@ window.__ModuleLoader__.load({
   line-height:calc(22px + var(--dsh-content-font-delta,0px));white-space:pre-wrap;
   overflow-wrap:anywhere}
 
-/* assistant: plain flowing text, no chrome */
-.cxm-msg[data-role='agent']{display:flex;flex-direction:column;gap:10px;min-width:0}
+/* assistant: plain flowing text, no chrome。12px 是 DSH 聊天流里相邻两行的
+   间距（ChatView 的 --dsh-chat-flow-gap，实测 12px）；答复尾巴那排操作再自带
+   4px（见 .cxm-actions），合起来 16px，和 DSH turn-tail 的实测偏移一致。 */
+.cxm-msg[data-role='agent']{display:flex;flex-direction:column;gap:12px;min-width:0}
 .cxm-msg[data-role='agent']+.cxm-action,.cxm-action+.cxm-action{margin-top:-4px}
 .cxm-msg[data-role='agent'] .cxm-bubble{
   max-width:100%;color:var(--dsw-alias-label-primary);
@@ -585,10 +587,12 @@ window.__ModuleLoader__.load({
 
 /* 答复末尾那排操作：DSH 的 MessageIconActions。28px 的方形点击区、无边框、
    平时透明，hover 才出浅底；图标 17px（data-clock=end 那一档），行高按字号
-   增量走。右边跟着这条消息的结束时间，比正文小一号。 */
+   增量走。右边跟着这条消息的结束时间，比正文小一号。上边距只补 4px（父级
+   12px 流间距 + 4px = DSH turn-tail 的 16px 偏移）；左移 6px 让复制图标和
+   正文左边缘对齐，同样是 DSH .actions 自带的偏移。 */
 .cxm-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;
   height:calc(28px + var(--dsh-content-font-delta,0px));
-  margin-top:16px;margin-left:-6px}
+  margin-top:4px;margin-left:-6px}
 .cxm-actions-end{display:inline-flex;align-items:center;gap:8px;min-width:0;
   margin-left:8px;color:var(--dsw-alias-label-tertiary)}
 .cxm-action-btn{display:inline-flex;align-items:center;justify-content:center;
