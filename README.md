@@ -104,9 +104,10 @@ the table below:
 | text | always | always |
 
 The model list is not hard-coded. It comes from the app-server's `model/list`, so a model Codex
-ships tomorrow is in the menu tomorrow, with that model's own effort levels — `GPT-6.2 Sol` offers
-`低 中 高`, `GPT-6.2 Astra` adds `很高`. Picking a model keeps the current effort when that model
-supports it and falls back to the model's default otherwise.
+ships tomorrow is in the menu tomorrow, with that model's own effort levels — the live catalog
+lists 8 models today, from `GPT-6.2 Sol` to `GPT-5.6 Luna`, with up to six levels
+(`低 中 高 很高 最高 极致`). Picking a model keeps the effort the session already had when the new
+model supports it, and falls back to that model's default when it does not.
 
 Images are uploaded to `~/.codex-monitor/uploads/` first (png / jpeg / webp / gif, 8MB, downscaled
 to 1568px on the long edge in the browser before upload). A message with only images sends
