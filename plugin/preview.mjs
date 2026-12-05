@@ -398,7 +398,15 @@ html,body{margin:0;height:100%;font-family:-apple-system,"PingFang SC",system-ui
 ${css}
 body{margin:0;background:var(--dsw-alias-bg-base)}
 .cxm-page{height:100vh}
+${drawer === 'true' ? `/* 抽屉态下宿主把全局面板下移 48px，并在那条带子里放一个浮动侧栏按钮。
+   预览照着画出来，标题行才会落在手机上真实的位置上。 */
+[data-sidebar-drawer] [data-global-panel]{position:relative;height:100vh;
+  padding-top:48px;box-sizing:border-box}
+.preview-opener{position:absolute;z-index:20;top:11px;left:12px;width:28px;height:28px;display:flex;
+  align-items:center;justify-content:center;border:0;border-radius:var(--dsw-radius-sm);
+  background:transparent;color:var(--dsw-alias-label-secondary)}` : ''}
 </style>
+${drawer === 'true' ? '<div data-sidebar-drawer="true"><div data-global-panel=""><button class="preview-opener" aria-hidden="true" tabindex="-1"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M13.5 1.5H2.5C1.94772 1.5 1.5 1.94772 1.5 2.5V13.5C1.5 14.0523 1.94772 14.5 2.5 14.5H13.5C14.0523 14.5 14.5 14.0523 14.5 13.5V2.5C14.5 1.94772 14.0523 1.5 13.5 1.5Z" stroke="currentColor"/><path d="M5.5 1.5V14.5" stroke="currentColor"/></svg></button>' : ''}
 <div class="cxm-page" data-drawer="${drawer}">
   <div class="cxm-list-pane" data-open="${listOpen}">
     <div class="cxm-list-head">
@@ -512,7 +520,7 @@ body{margin:0;background:var(--dsw-alias-bg-base)}
       <div class="cxm-statusbar" role="status" data-tone="${variant === 'queued' ? 'ok' : 'plain'}"><span class="cxm-statusbar-dot" aria-hidden="true"></span><span class="cxm-statusbar-text">${variant === 'queued' ? '这条消息排队中，将在下一轮发出。' : 'Enter 发送，Shift+Enter 换行。追加为新的一轮，不打断正在跑的任务。'}</span><div class="cxm-stats" style="margin-left:auto"><span class="cxm-stat-pill" title="10 轮 270 步"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false"><circle cx="8" cy="8.5" r="5.3" stroke="currentColor" stroke-width="1.3"/><path d="M8 5.5v3.2l2 1.3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M6.4 1.6h3.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg><span class="cxm-stat-label">10 轮 270 步</span></span><span class="cxm-stat-pill" title="33.2M tok"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false"><ellipse cx="8" cy="4" rx="5" ry="2" stroke="currentColor" stroke-width="1.3"/><path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M3 8c0 1.1 2.2 2 5 2s5-.9 5-2" stroke="currentColor" stroke-width="1.3"/></svg><span class="cxm-stat-label">33.2M tok</span><span class="cxm-stat-sep cxm-stat-cache" aria-hidden="true">·</span><span class="cxm-stat-label cxm-stat-cache">缓存命中 99.7%</span></span><span class="cxm-meter" title="上下文占用 20%"><svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true" focusable="false"><circle class="cxm-meter-track" cx="7" cy="7" r="5.5"/><circle class="cxm-meter-fill" cx="7" cy="7" r="5.5" stroke-dasharray="6.9115 34.5575" transform="rotate(-90 7 7)"/></svg><span>20%</span></span></div></div>
     </div>
   </div>
-</div>`
+</div>` + (drawer === 'true' ? '</div></div>' : '')
 
 writeFileSync(htmlPath, html.replaceAll('${listOpen}', listOpen).replaceAll('${drawer}', drawer))
 execFileSync(

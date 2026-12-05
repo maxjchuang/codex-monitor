@@ -161,6 +161,12 @@ garbage, and are stripped at read time if an old one is still around.
 The same page at phone width: the list becomes a drawer, the composer and status bar stay pinned to
 the bottom. Below 480px the stats also drop the cache-hit segment so the rest fits on one line.
 
+The shell insets every plugin page 48px from the top on phones, leaving that band to its own floating
+sidebar button — on a page with its own header that reads as an empty stripe. So in drawer mode the
+page takes the band back: the title row moves up into it, the 52px left inset keeps clear of the
+shell's button, and the host's `data-sidebar-drawer` / `data-global-panel` attributes decide when
+that applies (no breakpoint of our own, and nothing happens on the desktop layout).
+
 <img src="docs/panel-mobile.png" alt="The Codex monitor page at phone width" width="320">
 
 ## CLI
@@ -228,7 +234,7 @@ this path: they go through `codex queue`.
 
 ```bash
 python3 -m unittest discover -s tests -v      # 179 tests, no Codex needed
-cd plugin && node verify-ui.mjs               # 90 render/structure checks
+cd plugin && node verify-ui.mjs               # 93 render/structure checks
 cd plugin && node verify-markdown.mjs         # 21 Markdown checks
 cd plugin && node verify-host.mjs             # 13 host-route checks (needs real Codex data)
 cd plugin && node preview.mjs /tmp/panel.png  # render the page from a fixture payload

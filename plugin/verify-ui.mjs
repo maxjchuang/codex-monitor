@@ -1031,6 +1031,33 @@ const checks = [
     const css = style ? String(style.textContent) : ''
     return /\.cxm-textarea\{[^}]*width:100%/.test(css)
   })()],
+  // 手机上宿主把全局面板下移 48px 给浮动侧栏按钮让位，带子里空着一条。
+  // 标题行提进去占住它：负 margin 吃掉那 48px，高度再补回来。
+  ['the page claims the shell top band in drawer mode', (() => {
+    const style = headChildren.find((el) => el['data-plugin-css'] === 'codex-monitor')
+    const css = style ? String(style.textContent) : ''
+    const rule = css.match(/html:not\(\[data-platform\]\)[^{]*\[data-sidebar-drawer\][^{]*\.cxm-page\{([^}]*)\}/)
+    if (!rule) return false
+    return /margin-top:\s*-48px/.test(rule[1]) && /height:\s*calc\(100%\s*\+\s*48px\)/.test(rule[1])
+  })()],
+  // 带子里那颗 28px 浮动按钮在 left:12px，标题行左内边距要把它让出来，
+  // 否则我们的列表开关会压在它上面点不动。
+  ['the header clears the floating sidebar button', (() => {
+    const style = headChildren.find((el) => el['data-plugin-css'] === 'codex-monitor')
+    const css = style ? String(style.textContent) : ''
+    const rule = css.match(/html:not\(\[data-platform\]\)[^{]*\[data-sidebar-drawer\][^{]*\.cxm-chat-head\{([^}]*)\}/)
+    if (!rule) return false
+    const body = rule[1].replace(/\s+/g, ' ')
+    return /height:\s*48px/.test(body) && /padding:\s*0 14px 0 52px/.test(body)
+  })()],
+  // 桌面版 html 带 data-platform，宿主的 48px 让位算下来是 0，没有带子可占；
+  // 上提就会钻到窗口标题栏底下。所以每条占带子的规则都必须带上这层判断。
+  ['band rules only apply in the plain web shell', (() => {
+    const style = headChildren.find((el) => el['data-plugin-css'] === 'codex-monitor')
+    const css = style ? String(style.textContent) : ''
+    const selectors = css.match(/[^{}]*\[data-sidebar-drawer\][^{]*\{/g) ?? []
+    return selectors.length >= 4 && selectors.every((sel) => sel.includes('html:not([data-platform])'))
+  })()],
   // 改文件不是一条命令，而是一张卡片：标题「已编辑 N 个文件」+ 汇总增删 +
   // 逐文件增删。后端已经把一轮里的多次 fileChange 合并好了。
   ['a turn with file changes renders an edited-files card', (() => {

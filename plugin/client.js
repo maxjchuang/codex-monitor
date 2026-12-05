@@ -1082,6 +1082,30 @@ button.cxm-files-head:focus-visible{outline:none;
 .cxm-page[data-drawer='true'] .cxm-list-pane[data-open='true'] ~ .cxm-drawer-mask{opacity:1;pointer-events:auto}
 /* 遮罩在 DOM 里必须紧跟列表，用兄弟选择器判断开合，省一份状态。 */
 
+/* 抽屉态（手机上）：宿主把全局面板整体下移 48px，给浮在左上角的侧栏按钮让位，
+   规则是 padding-top: max(0px, calc(48px - var(--dsh-frame-top-clearance, 0px)))。
+   那条带子里只有宿主那一个按钮，页面顶上就空出一条。这里把标题行提进带子里自己
+   占住：负 margin 吃掉宿主的 48px，高度再补回来，内容整体上移。
+   条件用宿主自己的 data 属性（data-sidebar-drawer 只在抽屉态出现），不按视口宽度
+   猜：宿主改断点我们跟着变，属性没了就退回宿主让位的布局。
+   再套一层 html:not([data-platform])：桌面版 html 上带 data-platform，
+   --dsh-frame-top-clearance 被设成 48px（窗口 chrome 的高度），宿主的 padding 算下来
+   是 0——那 48px 已经由窗口自己让出来了，再上提就钻到标题栏底下。只有普通 Web 文档
+   （手机、窄浏览器窗口）没有这个标记，带子才是真的 48px。
+   左内边距 52px 留给宿主那个浮动按钮（left:12px + 28px 宽 + 12px 间距），
+   我们的列表开关紧跟其后，看起来是同一组按钮。 */
+html:not([data-platform]) [data-sidebar-drawer] [data-global-panel] .cxm-page{
+  margin-top:-48px;height:calc(100% + 48px)}
+html:not([data-platform]) [data-sidebar-drawer] [data-global-panel] .cxm-page .cxm-chat-head{
+  height:48px;padding:0 14px 0 52px;gap:8px}
+html:not([data-platform]) [data-sidebar-drawer] [data-global-panel] .cxm-page .cxm-chat-head > .cxm-list-toggle{
+  margin-top:0}
+html:not([data-platform]) [data-sidebar-drawer] [data-global-panel] .cxm-page .cxm-chat-top{
+  height:48px;padding:0 14px 0 52px}
+/* 列表抽屉浮在页面之上，提到顶上以后列表头也落进带子里，收紧一点和标题行齐平。 */
+html:not([data-platform]) [data-sidebar-drawer] [data-global-panel] .cxm-page .cxm-list-head{
+  padding-top:12px}
+
 /* 触屏上 DSH 只做一件事：把输入框字号提到 16px，避免 iOS 聚焦时页面被放大。
    行高它没有改，所以这里也不改。 */
 @media (pointer:coarse) {
