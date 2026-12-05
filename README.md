@@ -76,6 +76,13 @@ edits under `plugin/` are live after a reload. `sync-plugin.sh` mirrors `codex_c
 - Archived sessions are hidden, exactly as in Codex's own sidebar.
 - Scroll to the bottom to load more; the page opens on the session you were last reading.
 
+### Reading a session
+
+- A session opens on its latest turn with one page of history, sized to fill a phone screen rather
+  than to carry the whole conversation; scrolling up fetches the page before it, and the view stays
+  where it was.
+- A run of commands and edits collapses into one `用时` block you can expand.
+
 ### Sending work
 
 - Enter sends, Shift+Enter inserts a newline. Messages append a new turn — they never interrupt one
@@ -118,6 +125,10 @@ garbage, and are stripped at read time if an old one is still around.
   which looked like “I sent work and the task stopped by itself”.
 - **Polling** — every 5s while something is running or you are typing, otherwise every 30s; paused
   while the tab is hidden, aborted on unmount.
+- **One page of history, not all of it.** A long session is 200 items and 590KB of JSON; the page
+  only needs the last screenful, and the rest arrives when you scroll up. The first open now asks
+  for 12 entries (7KB) instead of everything (228KB) — and the server's resident process is warmed
+  when the plugin loads, so the first tap does not pay for a Python start.
 
 ## Mobile
 
@@ -191,6 +202,7 @@ this path: they go through `codex queue`.
 python3 -m unittest discover -s tests -v      # 157 tests, no Codex needed
 cd plugin && node verify-ui.mjs               # 76 render/structure checks
 cd plugin && node verify-markdown.mjs         # 21 Markdown checks
+cd plugin && node verify-host.mjs             # 7 host-route checks (needs real Codex data)
 cd plugin && node preview.mjs /tmp/panel.png  # render the page from a fixture payload
 ```
 
@@ -199,9 +211,13 @@ liveness ordering, question detection, item parsing, the `codex queue` receipt p
 dispatch reconcile. It never launches Codex.
 
 `verify-ui.mjs` is an offline harness, not a browser test: it proves the module factory registers
-its slots and that the page turns a payload into the expected copy. The screenshots in this README
-come from `preview.mjs`, which renders the same markup with the CSS extracted verbatim from
-`client.js`, so they cannot drift from what ships.
+its slots and that the page turns a payload into the expected copy. `verify-host.mjs` drives the
+host half's HTTP handlers directly against the real database, because that layer is where a dropped
+parameter is invisible: `/status` used to ignore `transcript` and hand back the whole conversation,
+and `/more` was never registered at all.
+
+The screenshots in this README come from `preview.mjs`, which renders the same markup with the CSS
+extracted verbatim from `client.js`, so they cannot drift from what ships.
 
 ## Layout
 
@@ -213,6 +229,7 @@ plugin/               # the DSH plugin (host + client halves)
   locale/             #   Plugin Manager copy (zh/en)
   preview.mjs         #   renders the page to a PNG from a fixture
   verify-ui.mjs       #   offline checks for the plugin's structure and copy
+  verify-host.mjs     #   drives the host routes against real data
 sync-plugin.sh        # mirrors codex_ctl.py into plugin/ for standalone installs
 docs/                 # README images and the UI design notes
 tests/                # the Python suite

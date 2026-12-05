@@ -20,6 +20,7 @@ const SCRIPT = join(HERE, 'codex_ctl.py')
 
 const STATE_ROUTE = '/codex-monitor/state'
 const STATUS_ROUTE = '/codex-monitor/status'
+const MORE_ROUTE = '/codex-monitor/more'
 const SEND_ROUTE = '/codex-monitor/send'
 const PING_ROUTE = '/codex-monitor/ping'
 
@@ -232,6 +233,36 @@ export function apply(ctx) {
           const data = await call('/codex-monitor/status', {
             threadId: body.threadId,
             items: Number(body.items ?? 8),
+            // 首屏只取一页对话：整个会话一次能到 600KB，手机上是实打实的等待。
+            // 漏传这个参数会让 serve 退回默认的 200 条，等于每开一次都把全会话搬一遍。
+            transcript: Number(body.transcript ?? 40),
+          })
+          sendJson(res, 200, { ok: true, data })
+        } catch (error) {
+          sendJson(res, error?.missingPython ? 503 : 500, {
+            ok: false,
+            error: String(error?.message ?? error),
+          })
+        }
+      },
+    }),
+  )
+
+  ctx.effect(() =>
+    ctx.webServer.register({
+      kind: 'exact',
+      path: MORE_ROUTE,
+      handler: async (req, res) => {
+        try {
+          const body = await readBody(req)
+          if (!body.threadId) {
+            sendJson(res, 400, { ok: false, error: 'threadId required' })
+            return
+          }
+          const data = await call('/codex-monitor/more', {
+            threadId: body.threadId,
+            limit: Number(body.limit ?? 30),
+            before: body.before ?? null,
           })
           sendJson(res, 200, { ok: true, data })
         } catch (error) {
@@ -267,6 +298,11 @@ export function apply(ctx) {
       },
     }),
   )
+
+  // 先把常驻的 serve 子进程拉起来：python 启动 + 打开两个 sqlite 要几百毫秒，
+  // 留到用户第一次点开面板时付，那就是实打实的一下卡顿。这里失败不影响使用——
+  // 真正要用的时候 ensureServer 会再试一次，并把原因带回去。
+  ensureServer().catch(() => {})
 }
 
 export const inject = ['webServer']

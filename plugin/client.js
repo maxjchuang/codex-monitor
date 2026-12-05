@@ -39,7 +39,7 @@ window.__ModuleLoader__.load({
     }
     // 每次请求带多少条对话。首屏和「向上滚加载更多」用同一个值：
     // 太小要滚好几次，太大就失去分页的意义（200 条约 500KB）。
-    const TRANSCRIPT_PAGE = 40
+    const TRANSCRIPT_PAGE = 12
     const PANEL_ID = 'codex-monitor'
 
     // ── copy ────────────────────────────────────────────────────────────────
@@ -2835,7 +2835,13 @@ button.cxm-files-head:focus-visible{outline:none;
       const [detail, setDetail] = useState(null)
       const [detailError, setDetailError] = useState(null)
 
-      useEffect(() => monitor.mountPage(), [])
+      // 打开面板就先要一次数据。只靠轮询的 5s 心跳会让首屏先挂 5 秒骨架屏——
+      // 页面上一次数据都没有时，挂载这一刻就该发请求。
+      useEffect(() => {
+        const off = monitor.mountPage()
+        if (monitor.get().data === null || Date.now() - lastReadyAt > 15000) refreshNow()
+        return off
+      }, [])
 
       const data = snapshot.data
       const sessions = data?.sessions ?? []
@@ -3109,12 +3115,16 @@ button.cxm-files-head:focus-visible{outline:none;
     // ── polling ─────────────────────────────────────────────────────────────
     let abortCurrent = null
 
+    // 上一次拿到列表的时间。面板重新挂载时用它判断「要不要立刻再要一次」。
+    let lastReadyAt = 0
+
     async function refreshNow() {
       abortCurrent?.abort()
       const controller = new AbortController()
       abortCurrent = controller
       try {
         const payload = await call('GET', 'codex-monitor/state?limit=20', undefined, controller.signal)
+        lastReadyAt = Date.now()
         monitor.set({ phase: 'ready', data: payload.data, error: null, missingPython: false })
       } catch (error) {
         if (controller.signal.aborted) return
