@@ -24,6 +24,7 @@ const MORE_ROUTE = '/codex-monitor/more'
 const SEND_ROUTE = '/codex-monitor/send'
 const MODELS_ROUTE = '/codex-monitor/models'
 const UPLOAD_ROUTE = '/codex-monitor/upload'
+const FILE_ROUTE = '/codex-monitor/file'
 const PING_ROUTE = '/codex-monitor/ping'
 
 const CALL_TIMEOUT_MS = 120_000
@@ -322,6 +323,32 @@ export function apply(ctx) {
           sendJson(res, 200, { ok: true, data })
         } catch (error) {
           sendJson(res, error?.missingPython ? 503 : 400, {
+            ok: false,
+            error: String(error?.message ?? error),
+          })
+        }
+      },
+    }),
+  )
+
+  // 对话里指向本机文件的链接（截图、源码、证据目录）：把路径转给 python 读，
+  // 由它决定是给图片、正文还是目录列表。
+  ctx.effect(() =>
+    ctx.webServer.register({
+      kind: 'exact',
+      path: FILE_ROUTE,
+      handler: async (req, res) => {
+        try {
+          const body = await readBody(req)
+          const target = String(body.path ?? '').trim()
+          if (!target) {
+            sendJson(res, 400, { ok: false, error: 'path required' })
+            return
+          }
+          const data = await call('/codex-monitor/file', { path: target })
+          sendJson(res, 200, { ok: true, data })
+        } catch (error) {
+          sendJson(res, error?.missingPython ? 503 : 500, {
             ok: false,
             error: String(error?.message ?? error),
           })

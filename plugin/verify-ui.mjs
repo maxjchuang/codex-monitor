@@ -32,6 +32,8 @@ let path = ''
 let hookIndex = 0
 let dirty = false
 let pendingEffects = []
+// 预览层（本机文件链接点开后那层）的节点，每次渲染重新收集。
+const previewNodes = []
 
 function slot() {
   const key = `${path}#${hookIndex}`
@@ -198,7 +200,8 @@ const statusPayload = {
       ] },
       // Codex 发的图走 Markdown 图片语法，后端已把路径换成 data URL。
       { role: 'agent', at: 1795431028, final: true,
-        text: '截图如下：\n\n![勾选态](data:image/png;base64,iVBORw0KGgo=)\n\n还有一张读不到的：\n\n![坏图](/nope/missing.png)' },
+        text: '截图如下：\n\n![勾选态](data:image/png;base64,iVBORw0KGgo=)\n\n还有一张读不到的：\n\n![坏图](/nope/missing.png)'
+          + '\n\n对比：[超高行截图](/tmp/probe/4001.png) · [源码](/tmp/probe/grid.tsx:16) · [证据目录](/tmp/probe/evidence)' },
       // 一轮里改过的文件：后端已经合并好挂在答复上，界面上画成卡片。
       { role: 'agent', at: 1795431029, final: true, text: '改完了。',
         changes: { added: 84, deleted: 25, files: [
@@ -239,6 +242,8 @@ const sentBodies = []
 let sendReply = null
 // 发送失败时返回 500，用来验「上屏那条换成红色叹号」。
 let sendFail = null
+// 预览层问过哪些路径：后端真被调到了才说明链接不是假的。
+const fileAsks = []
 
 // 从请求体里取出 threadId。真实接口把参数放在 POST 的 JSON body 里。
 function requestedThreadId(options) {
@@ -260,6 +265,29 @@ globalThis.fetch = async (url, options) => {
   // 模型目录：选择器第一次打开时拉一次。
   if (String(url).includes('codex-monitor/models')) {
     return { ok: true, status: 200, json: async () => ({ ok: true, data: modelCatalog }) }
+  }
+  // 正文里点开的本机文件：三种形态各回一份，预览层照着画。
+  if (String(url).includes('codex-monitor/file')) {
+    let asked = ''
+    try { asked = JSON.parse(options.body).path } catch { asked = '' }
+    fileAsks.push(asked)
+    const reply = (data) => ({ ok: true, status: 200, json: async () => ({ ok: true, data }) })
+    if (asked.endsWith('.png')) {
+      return reply({ ok: true, kind: 'image', path: asked, line: null, size: 2048,
+        mime: 'image/png', dataUrl: 'data:image/png;base64,iVBORw0KGgo=' })
+    }
+    if (asked.endsWith('.tsx:16')) {
+      const lines = Array.from({ length: 30 }, (_, i) => `const row${i + 1} = ${i + 1}`)
+      return reply({ ok: true, kind: 'text', path: asked.replace(/:16$/, ''), line: 16,
+        size: 4096, mime: 'text/plain', text: lines.join('\n'), truncated: false })
+    }
+    if (asked.endsWith('evidence')) {
+      return reply({ ok: true, kind: 'dir', path: asked, line: null, entries: [
+        { name: 'sub', dir: true, size: 0 },
+        { name: '4001.png', dir: false, size: 1024 },
+      ], truncated: false })
+    }
+    return reply({ ok: false, kind: 'missing', path: asked, line: null })
   }
   // 附件：浏览器把缩好的图 POST 上来，服务端落到插件自己的目录再回路径。
   if (String(url).includes('codex-monitor/upload')) {
@@ -470,6 +498,10 @@ function walk(node, at) {
     shotCount += 1
     if (parentClass === 'cxm-bubble') shotInsideBubble += 1
   }
+  // 预览层（点开本机文件链接后铺满面板的那层）的节点：按类名收集，逐个断言。
+  if (typeof node.props?.className === 'string' && node.props.className.includes('cxm-preview')) {
+    previewNodes.push({ cls: node.props.className, node })
+  }
   // 正文里的 Markdown 图单独统计，别和附件缩略图混在一起。
   if (node.type === 'img' && node.props?.className === 'cxm-md-img') {
     globalThis.__mdImgs = globalThis.__mdImgs ?? []
@@ -646,6 +678,7 @@ function renderOnce() {
   clickables.length = 0
   // 每次重渲染都要从头数，否则多次 walk 会把同一张图累计好几次。
   globalThis.__mdImgs = []
+  previewNodes.length = 0
   cardChildClasses = []
   inputWrapChildClasses = []
   attachButton = null
@@ -856,6 +889,85 @@ const baseModel = {
   expanded: modelExpandedAttr,
 }
 
+// ── 正文里指向本机文件的链接：点开在面板里预览 ──────────────────────────────
+// 截图、带行号的源码、目录各点一次。链接必须是按钮（浏览器打不开 file://），
+// 点开后铺满面板、后端真被问到、关掉能回到对话。
+function previewText(cls) {
+  const hit = previewNodes.find((n) => n.cls === cls)
+  return hit ? nodeText(hit.node) : ''
+}
+async function openFileLink(path) {
+  // 这个假 React 的 hook 槽位按调用顺序编号、卸载也不回收，所以每验一个文件
+  // 先整个重挂一次——真 React 里 FilePreview 的 key 带 href，换文件就是新实例。
+  await cleanRemount()
+  const link = clickables.find((b) => b.label === path)
+  if (!link) return { missing: true }
+  link.onClick()
+  await settle()
+  const snap = {
+    opened: previewNodes.some((n) => n.cls === 'cxm-preview'),
+    name: previewText('cxm-preview-name'),
+    path: previewText('cxm-preview-path'),
+    img: previewNodes.find((n) => n.cls === 'cxm-preview-img')?.node.props.src ?? null,
+    hits: previewNodes
+      .filter((n) => n.cls === 'cxm-preview-line' && n.node.props['data-hit'] === 'true')
+      .map((n) => nodeText(n.node)),
+    entries: previewNodes.filter((n) => n.cls === 'cxm-preview-entry').map((n) => nodeText(n.node)),
+    note: previewText('cxm-preview-note'),
+    figure: (() => {
+      const hit = previewNodes.find((n) => n.cls === 'cxm-preview-figure')
+      if (!hit) return null
+      return { tag: hit.node.type, zoom: hit.node.props['data-zoom'],
+        zoomable: hit.node.props['data-zoomable'] }
+    })(),
+    hint: previewText('cxm-preview-foot'),
+    closeLabel: clickables.find((b) => b.label === '关闭预览')?.label ?? '',
+    backLabel: clickables.find((b) => b.label === '上一级')?.label ?? '',
+  }
+  clickables.find((b) => b.label === '关闭预览')?.onClick?.()
+  await settle()
+  snap.closed = !previewNodes.some((n) => n.cls === 'cxm-preview')
+  return snap
+}
+// 截图铺满只有三百多像素，细节还得按原尺寸看：点图片切 1:1、再点回全图。
+// 假 DOM 里的 img 没有布局尺寸，所以手动喂一次 onLoad 模拟「图比屏幕宽」。
+async function zoomProbe() {
+  await cleanRemount()
+  const link = clickables.find((b) => b.label === '/tmp/probe/4001.png')
+  if (!link) return { missing: true }
+  link.onClick()
+  await settle()
+  const figure = () => previewNodes.find((n) => n.cls === 'cxm-preview-figure')
+  const hint = () => previewText('cxm-preview-foot')
+  const snap = {
+    tag: figure()?.node.type,
+    beforeZoom: figure()?.node.props['data-zoom'],
+    beforeZoomable: figure()?.node.props['data-zoomable'],
+    beforeHint: hint(),
+  }
+  previewNodes
+    .find((n) => n.cls === 'cxm-preview-img')
+    ?.node.props.onLoad?.({ currentTarget: { naturalWidth: 1600, clientWidth: 360 } })
+  await settle()
+  snap.zoomable = figure()?.node.props['data-zoomable']
+  snap.fitHint = hint()
+  figure()?.node.props.onClick?.()
+  await settle()
+  snap.zoomed = figure()?.node.props['data-zoom']
+  snap.zoomHint = hint()
+  figure()?.node.props.onClick?.()
+  await settle()
+  snap.backToFit = figure()?.node.props['data-zoom']
+  clickables.find((b) => b.label === '关闭预览')?.onClick?.()
+  await settle()
+  snap.closed = !previewNodes.some((n) => n.cls === 'cxm-preview')
+  return snap
+}
+const zoomState = await zoomProbe()
+const shotPreview = await openFileLink('/tmp/probe/4001.png')
+const codePreview = await openFileLink('/tmp/probe/grid.tsx:16')
+const dirPreview = await openFileLink('/tmp/probe/evidence')
+
 const checks = [
   ['styles injected into document.head (badge survives unmount)',
     headChildren.some((el) => el['data-plugin-css'] === 'codex-monitor' && el.textContent.includes('.cxm-page'))],
@@ -886,6 +998,28 @@ const checks = [
   ['work block: click expands and collapses', work_expands()],
   ['transcript: markdown inline code parsed', joined.includes('表格组件') && !joined.includes('`表格组件`')],
   ['transcript: markdown bold parsed', !joined.includes('**组件实现**')],
+  // 本机文件链接：Codex 正文里就长这样，点了要在面板里看到东西，不能只是文字。
+  ['local file link is a clickable control, not plain text',
+    !shotPreview.missing && fileAsks.length >= 3],
+  ['screenshot link opens a preview layer',
+    shotPreview.opened && String(shotPreview.img || '').startsWith('data:image/png')],
+  ['preview header names the file and its path',
+    shotPreview.name === '4001.png' && shotPreview.path === '/tmp/probe/4001.png'],
+  ['preview closes back to the conversation', shotPreview.closed && shotPreview.closeLabel === '关闭预览'],
+  ['source link opens with line numbers and jumps to its line',
+    codePreview.opened && codePreview.hits.length === 1 && codePreview.hits[0].includes('16')],
+  // 图比屏幕大时：点一下切 1:1，提示跟着变，再点回铺满；小图不提示。
+  ['screenshot can be zoomed to 1:1 and back',
+    zoomState.tag === 'button' && zoomState.beforeZoom === 'false'
+      && zoomState.zoomable === 'true' && zoomState.zoomed === 'true'
+      && zoomState.backToFit === 'false' && zoomState.closed],
+  ['zoom hint follows the zoom state',
+    zoomState.fitHint === '点一下看原尺寸' && zoomState.zoomHint === '点一下看全图'],
+  ['a small image offers no zoom hint',
+    shotPreview.figure?.zoomable === 'false' && !shotPreview.hint],
+  ['directory link lists its entries', dirPreview.opened && dirPreview.entries.length === 2],
+  ['directory entry names keep their slash for folders',
+    dirPreview.entries.some((x) => x.includes('sub/'))],
 
   ['transcript: pending question block', joined.includes('Codex 在等你回答')],
   ['transcript: option buttons offered', joined.includes('删除这条临时记录')],
@@ -894,7 +1028,7 @@ const checks = [
   // 内联字典和 locale/*.json 必须一致：线上只用内联字典，JSON 只给文档/工具读，
   // 两边漂移就会出现「代码里有、界面显示原始 key」。
   ...dictParityChecks(),
-  ['no raw locale keys leaked', !/(^|\| )(page|state|row|chat|reply|list|age)\./.test(joined)],
+  ['no raw locale keys leaked', !/(^|\| )(page|state|row|chat|reply|list|age|file)\./.test(joined)],
   // 列表开合：默认展开，按钮能收起、能再展开，且收起后列表真的不渲染。
   ['list pane starts open', classes.some((c) => c.includes('cxm-list-pane'))],
   ['list pane marked open', listOpenAttr === 'true'],

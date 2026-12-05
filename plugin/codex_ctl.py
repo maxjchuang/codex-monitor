@@ -27,6 +27,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import urllib.parse
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -343,10 +344,11 @@ THUMB_MAX_SIDE = 640
 THUMB_QUALITY = 72
 
 
-def shrink_image(raw):
+def shrink_image(raw, max_side=THUMB_MAX_SIDE):
     """把图片压到适合在对话里看的尺寸。没装 Pillow 就原样返回。
 
     一张 Retina 截图动辄 2MB，一页 20 张就是几十 MB 的 JSON，聊天窗会被拖垮。
+    点开单张图看细节时用大一点的 max_side（见 PREVIEW_IMAGE_SIDE）。
     """
     try:
         from io import BytesIO
@@ -358,7 +360,7 @@ def shrink_image(raw):
         with Image.open(BytesIO(raw)) as img:
             if img.mode not in ("RGB", "RGBA"):
                 img = img.convert("RGBA")
-            img.thumbnail((THUMB_MAX_SIDE, THUMB_MAX_SIDE))
+            img.thumbnail((max_side, max_side))
             out = BytesIO()
             img.save(out, format="PNG", optimize=True)
             shrunk = out.getvalue()
@@ -443,6 +445,150 @@ def shrink_data_url(url):
     if len(raw) > MAX_IMAGE_BYTES:
         return None
     return f"{header},{base64.b64encode(shrink_image(raw)).decode()}"
+
+
+# ── 正文里指向本机文件的链接 ───────────────────────────────────────────────
+# Codex 常用 Markdown 链接指本机文件：[4001 超高行截图](/tmp/x.png)、
+# [查看实现](/Users/…/editor_layer.tsx:149)、[证据目录](/Users/…/evidence)。
+# 浏览器打不开这些路径，所以面板把它们做成可点的链接，点开时由这里把内容读出来
+# 交给前端预览：图片给 data URL，文本给正文，目录给一层列表。
+#
+# 只放行用户目录和临时目录。实测 4000+ 条这类链接全在这几个地方，而把根目录列
+# 出来，能挡住「随便传个路径就把本机文件读出去」的口子。
+PREVIEW_ROOTS = tuple(
+    dict.fromkeys(
+        os.path.realpath(root)
+        for root in (os.path.expanduser("~"), "/tmp", "/private/tmp", "/private/var/folders")
+    )
+)
+PREVIEW_TEXT_BYTES = 256 * 1024
+PREVIEW_DIR_LIMIT = 400
+PREVIEW_IMAGE_MAX_BYTES = 12 * 1024 * 1024
+# 点开是看细节的，比对话里的缩略图大一档；再大对手机没意义。
+PREVIEW_IMAGE_SIDE = 1600
+PREVIEW_IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".avif")
+# 源码链接常带行号：editor_layer.tsx:149。整串路径读不到时才按行号拆开再试。
+PREVIEW_LINE_SUFFIX = re.compile(r"^(?P<path>.+):(?P<line>\d{1,6})$")
+# 同一张图点开几次是常事，按 (路径, mtime) 缓存，别每次重压一遍。
+_PREVIEW_IMAGE_CACHE = {}
+_PREVIEW_IMAGE_CACHE_MAX = 24
+
+
+def _preview_root_allows(real):
+    for root in PREVIEW_ROOTS:
+        if real == root or real.startswith(root.rstrip(os.sep) + os.sep):
+            return True
+    return False
+
+
+def _preview_candidates(text):
+    """消息里的路径 → [(绝对路径, 行号)]，按可能性排好。
+
+    源码链接常带 :行号，但文件名本身也可能带冒号，所以去掉行号的版本排在前面、
+    整串排在后面：哪个真存在用哪个，行号也跟着那个候选走。
+    """
+    raw = (text or "").strip()
+    if raw.startswith("file://"):
+        raw = urllib.parse.unquote(raw[len("file://"):])
+    raw = os.path.expanduser(raw)
+    match = PREVIEW_LINE_SUFFIX.match(raw)
+    if not match:
+        return [(raw, None)]
+    return [(match.group("path"), int(match.group("line"))), (raw, None)]
+
+
+def file_preview(text):
+    """把消息里的本机路径读成前端能显示的东西。
+
+    kind 是 image / text / dir / binary / missing / denied。失败也带 path 和
+    kind，前端才能说清楚是「文件没了」还是「不在允许的目录里」，而不是一片空白。
+    """
+    candidates = _preview_candidates(text)
+    target, line = None, candidates[0][1]
+    for candidate, candidate_line in candidates:
+        if not os.path.isabs(candidate):
+            continue
+        real = os.path.realpath(candidate)
+        if not _preview_root_allows(real):
+            return {"ok": False, "kind": "denied", "path": candidate, "line": candidate_line}
+        if os.path.exists(real):
+            target, line = real, candidate_line
+            break
+    if target is None:
+        return {"ok": False, "kind": "missing", "path": candidates[0][0], "line": line}
+    try:
+        size = os.path.getsize(target)
+        mtime = os.path.getmtime(target)
+    except OSError:
+        return {"ok": False, "kind": "missing", "path": target, "line": line}
+
+    if os.path.isdir(target):
+        return _preview_dir(target, line)
+
+    suffix = os.path.splitext(target)[1].lower()
+    mime = mimetypes.guess_type(target)[0] or ""
+    if suffix in PREVIEW_IMAGE_SUFFIXES and 0 < size <= PREVIEW_IMAGE_MAX_BYTES:
+        url = _preview_image_url(target, mtime)
+        if url:
+            return {"ok": True, "kind": "image", "path": target, "line": line,
+                    "size": size, "mime": mime or "image/png", "dataUrl": url}
+
+    try:
+        with open(target, "rb") as handle:
+            head = handle.read(PREVIEW_TEXT_BYTES + 1)
+    except OSError:
+        return {"ok": False, "kind": "denied", "path": target, "line": line}
+    truncated = len(head) > PREVIEW_TEXT_BYTES
+    head = head[:PREVIEW_TEXT_BYTES]
+    if b"\x00" in head[:8192]:
+        # 二进制文件（安装包、压缩包）：能说清楚是什么、多大，但没法在这儿看。
+        return {"ok": True, "kind": "binary", "path": target, "line": line,
+                "size": size, "mime": mime or "application/octet-stream"}
+    return {"ok": True, "kind": "text", "path": target, "line": line, "size": size,
+            "mime": mime or "text/plain", "text": head.decode("utf-8", "replace"),
+            "truncated": truncated}
+
+
+def _preview_dir(target, line):
+    entries, truncated = [], False
+    try:
+        with os.scandir(target) as scan:
+            for entry in scan:
+                if len(entries) >= PREVIEW_DIR_LIMIT:
+                    truncated = True
+                    break
+                try:
+                    is_dir = entry.is_dir()
+                    entry_size = 0 if is_dir else entry.stat().st_size
+                except OSError:
+                    is_dir, entry_size = False, 0
+                entries.append({"name": entry.name, "dir": is_dir, "size": entry_size})
+    except OSError:
+        return {"ok": False, "kind": "denied", "path": target, "line": line}
+    # 目录在前，同类按名字排——Finder 的顺序，找东西快。
+    entries.sort(key=lambda item: (not item["dir"], item["name"].lower()))
+    return {"ok": True, "kind": "dir", "path": target, "line": line,
+            "entries": entries, "truncated": truncated}
+
+
+def _preview_image_url(path, mtime):
+    key = (path, mtime)
+    if key in _PREVIEW_IMAGE_CACHE:
+        return _PREVIEW_IMAGE_CACHE[key]
+    try:
+        with open(path, "rb") as handle:
+            raw = handle.read(PREVIEW_IMAGE_MAX_BYTES + 1)
+    except OSError:
+        return None
+    if not 0 < len(raw) <= PREVIEW_IMAGE_MAX_BYTES:
+        return None
+    mime = mimetypes.guess_type(path)[0] or "image/png"
+    shrunk = shrink_image(raw, PREVIEW_IMAGE_SIDE)
+    url = f"data:{mime};base64,{base64.b64encode(shrunk).decode()}"
+    if len(_PREVIEW_IMAGE_CACHE) >= _PREVIEW_IMAGE_CACHE_MAX:
+        _PREVIEW_IMAGE_CACHE.clear()
+    _PREVIEW_IMAGE_CACHE[key] = url
+    return url
 
 
 # rollout 文件能有几十 MB（实测 46MB）。原来每找一张图就把整个文件读一遍，
@@ -2657,6 +2803,16 @@ def serve(port=0, host="127.0.0.1"):
                     self._json({"ok": False, "error": str(exc)}, 400)
                     return
                 self._json({"ok": True, "data": saved})
+                return
+
+            if path == "/codex-monitor/file":
+                # 消息里点开的本地文件（截图、源码、证据目录）。读不到不是错误：
+                # 把 kind 传回去，前端按情况说「文件没了」还是「不在允许的目录」。
+                target = str(payload.get("path") or "").strip()
+                if not target:
+                    self._json({"ok": False, "error": "path required"}, 400)
+                    return
+                self._json({"ok": True, "data": file_preview(target)})
                 return
 
             if path == "/codex-monitor/send":

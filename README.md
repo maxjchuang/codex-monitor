@@ -22,6 +22,9 @@ It can also send work into any existing session, or start a new one.
 - **The full conversation**, rendered the way DSH renders its own: Markdown with tables and code,
   a collapsible “用时” (thinking time) block, the changed-files card with per-file counts, the model
   and reasoning effort, and a status bar with turns, steps, tokens, cache hits and context use.
+- **Local files in the transcript open in place.** Codex writes screenshots, sources and folders
+  as absolute paths (`[超高行截图](/tmp/…/4001.png)`). Those become links: tap one and the panel
+  shows the image (tap again for 1:1), the source at the linked `:line`, or the folder's contents.
 - **A working composer.** Type and press Enter. Attach screenshots with `+`, and pick the model and
   reasoning effort from a menu built from Codex's own `model/list`. Options Codex offered are listed
   as buttons that *fill the box* — they never send on their own.
@@ -83,6 +86,14 @@ edits under `plugin/` are live after a reload. `sync-plugin.sh` mirrors `codex_c
   than to carry the whole conversation; scrolling up fetches the page before it, and the view stays
   where it was.
 - A run of commands and edits collapses into one `用时` block you can expand.
+- Links to local files are clickable. The browser cannot open `file://`, so the plugin asks its own
+  backend for the bytes: images come back as a data URL, text with line numbers, folders as a
+  one-level listing. A link ending in `:149` scrolls to that line. Paths are resolved and checked
+  against an allowlist (`~`, `/tmp`, `/private/tmp`, `/private/var/folders`) before anything is
+  read — a symlink pointing outside it is refused, and relative link targets stay plain text.
+  Images open fitted to the panel with a *点一下看原尺寸* hint; tapping toggles 1:1 for reading
+  detail, and long source lines wrap instead of scrolling sideways. This only ever *reads* local
+  files; it never writes to Codex's own data.
 
 ### Sending work
 
@@ -239,10 +250,10 @@ this path: they go through `codex queue`.
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests -v      # 179 tests, no Codex needed
-cd plugin && node verify-ui.mjs               # 95 render/structure checks
-cd plugin && node verify-markdown.mjs         # 21 Markdown checks
-cd plugin && node verify-host.mjs             # 13 host-route checks (needs real Codex data)
+python3 -m unittest discover -s tests -v      # 192 tests, no Codex needed
+cd plugin && node verify-ui.mjs               # 105 render/structure checks
+cd plugin && node verify-markdown.mjs         # 30 Markdown checks
+cd plugin && node verify-host.mjs             # 17 host-route checks (needs real Codex data)
 cd plugin && node preview.mjs /tmp/panel.png  # render the page from a fixture payload
 ```
 
@@ -282,6 +293,8 @@ tests/                # the Python suite
   `~/.codex-monitor/` (dispatch receipts).
 - **Nothing leaves the machine.** The plugin talks to `codex_ctl.py` on localhost and nothing else.
 - **Sessions are never deleted, archived or renamed**, and Codex's configuration is never touched.
+- **Opening a file link only reads that file.** Paths are realpath-resolved and must sit under `~`,
+  `/tmp`, `/private/tmp` or `/private/var/folders`; anything else is refused with a plain message.
 - **Questions are never answered for you.** Options fill the composer; you press send.
 
 ## Known limits
@@ -292,6 +305,9 @@ tests/                # the Python suite
 - While the desktop app holds a session, `codex queue` carries text only: the image arrives as a
   path for Codex to open, and the model cannot be changed from here. The picker disables itself and
   says so rather than sending a choice that would be silently dropped.
+- Only the absolute paths Codex writes (`/…`, `~/…`, `file://…`) become links. Relative targets and
+  `codex://review?…` links stay plain text: a relative path in a transcript is almost always quoted
+  documentation rather than a file on this machine, and `codex://` only opens inside the app.
 - A few deliberate deviations from DSH's own chat rows: the action row has a copy button but no
   usage pill or branch icon, and paths are shown relative to the session's working directory.
 

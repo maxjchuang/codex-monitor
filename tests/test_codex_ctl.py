@@ -1010,6 +1010,116 @@ class TestDispatchTag(TempDbs):
         self.assertEqual(c.shrink_image(raw), raw)
 
 
+class FilePreviewTest(unittest.TestCase):
+    """对话里点开的本机文件：截图 / 源码 / 目录各读一遍，外加越界和不存在。
+
+    这个接口把本机文件内容交给浏览器，所以「放行哪些目录」和「读不到时说什么」
+    都要有测试盯着——放宽松了就是任意文件读取。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = os.path.realpath(self.tmp.name)
+
+    def path(self, name):
+        return os.path.join(self.root, name)
+
+    def write(self, name, data):
+        full = self.path(name)
+        folder = os.path.dirname(full)
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+        with open(full, "wb" if isinstance(data, bytes) else "w") as handle:
+            handle.write(data)
+        return full
+
+    def test_text_file_comes_back_with_its_body(self):
+        full = self.write("note.md", "# 标题\n正文\n")
+        out = c.file_preview(full)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["kind"], "text")
+        self.assertEqual(out["path"], full)
+        self.assertIn("正文", out["text"])
+        self.assertFalse(out["truncated"])
+
+    def test_line_suffix_resolves_the_file_and_keeps_the_line(self):
+        full = self.write("editor.tsx", "a\nb\nc\n")
+        out = c.file_preview(f"{full}:2")
+        self.assertEqual(out["kind"], "text")
+        self.assertEqual(out["path"], full)
+        self.assertEqual(out["line"], 2)
+
+    def test_a_file_name_with_a_colon_is_not_cut_short(self):
+        """文件真叫 x:2 时按文件读，别把名字截成 x。"""
+        full = self.write("odd:2", "content")
+        out = c.file_preview(full)
+        self.assertEqual(out["path"], full)
+        self.assertIsNone(out["line"])
+
+    def test_image_file_comes_back_as_a_data_url(self):
+        # 不是真 PNG 也没关系：压不动就原样 base64，重点是别把图片当文本吐出去。
+        full = self.write("shot.png", b"\x89PNG\r\n\x1a\n" + b"0" * 32)
+        out = c.file_preview(full)
+        self.assertEqual(out["kind"], "image")
+        self.assertTrue(out["dataUrl"].startswith("data:image/png;base64,"))
+
+    def test_binary_file_is_reported_not_dumped(self):
+        payload = b"PK\x03\x04\x00\x00binary"
+        full = self.write("app.apk", payload)
+        out = c.file_preview(full)
+        self.assertEqual(out["kind"], "binary")
+        self.assertNotIn("text", out)
+        self.assertEqual(out["size"], len(payload))
+
+    def test_long_text_is_truncated(self):
+        full = self.write("huge.log", "x" * (c.PREVIEW_TEXT_BYTES + 100))
+        out = c.file_preview(full)
+        self.assertEqual(out["kind"], "text")
+        self.assertTrue(out["truncated"])
+        self.assertEqual(len(out["text"]), c.PREVIEW_TEXT_BYTES)
+
+    def test_directory_lists_folders_first(self):
+        self.write("b.txt", "x")
+        self.write("a.txt", "x")
+        os.makedirs(self.path("sub"))
+        out = c.file_preview(self.root)
+        self.assertEqual(out["kind"], "dir")
+        self.assertEqual([e["name"] for e in out["entries"]], ["sub", "a.txt", "b.txt"])
+        self.assertTrue(out["entries"][0]["dir"])
+
+    def test_missing_file_says_so(self):
+        out = c.file_preview(self.path("nope.png"))
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["kind"], "missing")
+
+    def test_paths_outside_the_allowed_roots_are_denied(self):
+        out = c.file_preview("/etc/hosts")
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["kind"], "denied")
+
+    def test_a_symlink_cannot_be_used_to_escape_the_allowed_roots(self):
+        link = self.path("hosts")
+        os.symlink("/etc/hosts", link)
+        out = c.file_preview(link)
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["kind"], "denied")
+
+    def test_relative_paths_are_not_resolved(self):
+        out = c.file_preview("skills/x/SKILL.md")
+        self.assertEqual(out["kind"], "missing")
+
+    def test_tilde_is_expanded(self):
+        candidates = c._preview_candidates("~/logs/a.log")
+        self.assertEqual(candidates[0][0], os.path.join(os.path.expanduser("~"), "logs", "a.log"))
+
+    def test_file_url_is_unquoted(self):
+        full = self.write("a b.txt", "hi")
+        out = c.file_preview("file://" + full.replace(" ", "%20"))
+        self.assertEqual(out["kind"], "text")
+        self.assertIn("hi", out["text"])
+
+
 class TestAttachments(TempDbs):
     """附件：拼清单、还原路径、落盘。任何一步错了，图就送不到 Codex。"""
 

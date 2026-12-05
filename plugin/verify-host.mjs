@@ -6,7 +6,7 @@
 //
 // 不经过 DSH 进程、不碰 Codex 的任何写入，只用真实会话读数据。
 import { execSync } from 'node:child_process'
-import { existsSync, unlinkSync } from 'node:fs'
+import { existsSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -126,6 +126,29 @@ try {
     typeof saved.path === 'string' && saved.path.endsWith('-verify-host.png'),
     String(saved.name),
   )
+  // 对话里点开的本机文件：正文里的链接把路径送上来，后端要能把内容读回去。
+  // 三类结果都要走一遍——能看、没了、不允许。
+  const probe = join('/tmp', `verify-host-${process.pid}.txt`)
+  writeFileSync(probe, 'line one\nline two\nline three\n')
+  const file = await hit('/codex-monitor/file', { path: `${probe}:2` })
+  const shown = file.body.data ?? {}
+  check(
+    'POST /file reads a local file and keeps its :line suffix',
+    file.status === 200 && shown.ok === true && shown.kind === 'text'
+      && shown.line === 2 && String(shown.text ?? '').includes('line two'),
+    `status=${file.status}, kind=${shown.kind}, line=${shown.line}`,
+  )
+  const gone = await hit('/codex-monitor/file', { path: '/tmp/verify-host-not-here.png' })
+  check('POST /file says when a file is gone', gone.body.data?.kind === 'missing')
+  const denied = await hit('/codex-monitor/file', { path: '/etc/hosts' })
+  check('POST /file refuses paths outside the allowed roots', denied.body.data?.kind === 'denied')
+  const noPath = await hit('/codex-monitor/file', {})
+  check('POST /file rejects a missing path', noPath.status === 400, `status=${noPath.status}`)
+  try {
+    unlinkSync(probe)
+  } catch {
+    /* already gone */
+  }
   const rejected = await hit('/codex-monitor/upload', { name: 'notes.txt', data: 'data:text/plain;base64,aGk=' })
   check('POST /upload rejects non-images', rejected.status === 400, `status=${rejected.status}`)
   if (typeof saved.path === 'string' && saved.path.includes('/.codex-monitor/uploads/')) {

@@ -46,6 +46,18 @@ const checks = []
 const check = (name, ok) => checks.push([name, ok])
 
 const inline = (s) => flat(renderMarkdown(s, h))
+// 本机文件链接：渲染成按钮（点了开预览层），要拿到回调里的路径才算数。
+const opened = []
+const onFile = (path) => opened.push(path)
+const renderFile = (s) => renderMarkdown(s, h, 'md', null, onFile)
+const findFileButtons = (node, out = []) => {
+  if (node == null) return out
+  if (Array.isArray(node)) { node.forEach((n) => findFileButtons(n, out)); return out }
+  if (typeof node !== 'object') return out
+  if (node.type === 'button' && String(node.props?.className || '').includes('cxm-md-file')) out.push(node)
+  ;(node.children ?? []).forEach((n) => findFileButtons(n, out))
+  return out
+}
 
 // ── inline ───────────────────────────────────────────────────────────────────
 check('inline code', inline('已更新 `表格组件` 组件。') === '已更新 [code:表格组件] 组件。')
@@ -59,6 +71,27 @@ check('https link allowed', inline('[a](https://example.com)') === '[a](https://
 check('code beats bold', inline('`**not bold**`') === '[code:**not bold**]')
 
 // ── security ─────────────────────────────────────────────────────────────────
+// Codex 常用 Markdown 链接指本机文件。浏览器打不开这些路径，渲染成按钮由插件
+// 读出来预览；但相对的写法多半是文档里的示例，不能瞎猜会话目录。
+const shotButtons = findFileButtons(renderFile('对比：[超高行截图](/tmp/x/4001.png)'))
+shotButtons[0]?.props?.onClick?.()
+check('local path link becomes a preview control', shotButtons.length === 1
+  && flat(shotButtons[0]) === '超高行截图')
+check('clicking a local path link reports the path', opened[0] === '/tmp/x/4001.png')
+check('source link keeps its :line suffix', (() => {
+  const b = findFileButtons(renderFile('[实现](/Users/a/editor.tsx:149)'))
+  b[0]?.props?.onClick?.()
+  return opened[1] === '/Users/a/editor.tsx:149'
+})())
+check('~/ path is treated as local', findFileButtons(renderFile('[日志](~/logs/a.log)')).length === 1)
+check('file:// link is treated as local', findFileButtons(renderFile('[图](file:///tmp/a.png)')).length === 1)
+check('relative path stays plain text', findFileButtons(renderFile('[文档](skills/x/SKILL.md)')).length === 0)
+check('protocol-relative url stays plain text', findFileButtons(renderFile('[x](//cdn.example.com/a.png)')).length === 0)
+check('local path without a preview handler stays plain text',
+  findFileButtons(renderMarkdown('[图](/tmp/a.png)', h)).length === 0)
+check('http link is still a real link, not a preview control',
+  inline('看[打开 Demo](http://127.0.0.1:6211/x)。') === '看[打开 Demo](http://127.0.0.1:6211/x)。'
+  && findFileButtons(renderFile('[打开 Demo](http://127.0.0.1:6211/x)')).length === 0)
 check('javascript: link is not clickable', !inline('[点我](javascript:alert(1))').includes('javascript:'))
 check('data: link is not clickable', !inline('[x](data:text/html,<b>)').includes('data:'))
 // Text is handed to React as text, so angle brackets must survive as characters.

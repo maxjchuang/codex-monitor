@@ -134,6 +134,20 @@ window.__ModuleLoader__.load({
       'effort.max': '最高',
       'effort.ultra': '极致',
       'chat.imageAlt': '用户附的图 {n}',
+      // 对话里指向本机文件的链接：点开在面板里预览（截图、源码、目录）。
+      'file.loading': '正在读取…',
+      'file.error': '读不出来：{error}',
+      'file.missing': '这个文件已经不在了（临时目录会被清掉）。',
+      'file.denied': '这个路径不允许在这里预览。',
+      'file.binary': '这个文件不能直接预览，大小 {size}。',
+      'file.truncated': '文件很长，只显示了前面一部分。',
+      'file.emptyDir': '空目录',
+      'file.close': '关闭预览',
+      'file.back': '上一级',
+      'file.copyPath': '复制路径',
+      'file.imageAlt': '图片预览',
+      'file.zoomIn': '点一下看原尺寸',
+      'file.zoomOut': '点一下看全图',
       'reply.note': 'Enter 发送，Shift+Enter 换行。追加为新的一轮，不打断正在跑的任务。',
       'reply.options': 'Codex 给出的选项（点击填入，需你自己发送）：',
       'chat.copy': '复制',
@@ -239,6 +253,19 @@ window.__ModuleLoader__.load({
       'effort.max': 'Max',
       'effort.ultra': 'Ultra',
       'chat.imageAlt': 'Attached image {n}',
+      'file.loading': 'Loading…',
+      'file.error': 'Could not read it: {error}',
+      'file.missing': 'This file is gone (temp directories get cleaned up).',
+      'file.denied': 'This path is not allowed in the preview.',
+      'file.binary': 'This file cannot be previewed here ({size}).',
+      'file.truncated': 'The file is long — only the beginning is shown.',
+      'file.emptyDir': 'Empty directory',
+      'file.close': 'Close preview',
+      'file.back': 'Up',
+      'file.copyPath': 'Copy path',
+      'file.imageAlt': 'Image preview',
+      'file.zoomIn': 'Tap for full size',
+      'file.zoomOut': 'Tap to fit',
       'reply.note': 'Enter sends, Shift+Enter for a new line. Appends a new turn without interrupting running work.',
       'reply.options': 'Options Codex offered (click to fill in, you still send):',
       'chat.copy': 'Copy',
@@ -344,6 +371,13 @@ window.__ModuleLoader__.load({
       const m = Math.floor(total / 60)
       const s = total % 60
       return s === 0 ? `${m} 分钟` : `${m} 分钟 ${s} 秒`
+    }
+    /** 文件大小：预览层的目录列表和「不能预览」的提示里用。 */
+    const humanSize = (bytes) => {
+      const n = Number(bytes) || 0
+      if (n < 1024) return `${n} B`
+      if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`
+      return `${(n / (1024 * 1024)).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`
     }
     /** 文件名的最后一段，用于「已编辑 xxx」和「查看 xxx 的改动」。 */
     const baseName = (path) => {
@@ -588,6 +622,17 @@ window.__ModuleLoader__.load({
   .cxm-md-link:hover{text-decoration:underline dotted var(--dsw-alias-link);
     text-underline-offset:3px}
 }
+/* 指向本机文件的链接是 <button>（点了开预览层，不能是 <a>——浏览器打不开
+   file:// 路径），所以要把按钮自带的外观全清掉，只留下正文里一段链接的样子。 */
+button.cxm-md-file{display:inline;border:0;background:none;padding:0;margin:0;
+  font:inherit;font-weight:500;color:var(--dsw-alias-link);cursor:pointer;
+  text-align:inherit;text-decoration:none;border-radius:2px}
+@media (hover:hover){
+  button.cxm-md-file:hover{text-decoration:underline dotted var(--dsw-alias-link);
+    text-underline-offset:3px}
+}
+button.cxm-md-file:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);
+  outline-offset:2px}
 
 .cxm-md-list{margin:16px 0;padding-left:18px}
 .cxm-md-list li{min-width:0}
@@ -807,6 +852,69 @@ button.cxm-files-head:focus-visible{outline:none;
   border-radius:var(--dsw-radius-md);box-shadow:var(--dsw-elevation-soft)}
 .cxm-zoom:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);
   outline-offset:-4px}
+/* 本机文件的预览层：铺满面板，顶上一条「文件名 + 路径 + 关闭」，下面滚内容。
+   手机上它就是全屏页——截图的细节只有铺满才看得清。z-index 压过看图层。 */
+.cxm-preview{position:fixed;inset:0;z-index:2147483001;display:flex;flex-direction:column;
+  background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}
+/* 宿主在窄屏上有一条兜底规则：没有「标题栏 + 关闭按钮」结构的 aria-modal 会被收窄
+   32px（max-width:calc(100vw - 32px) !important，见 dsh 的 modal css）。这个预览
+   是全屏层、不是浮起来的卡片，必须顶掉它——否则右边会漏出一条底下的对话。 */
+.cxm-page .cxm-preview[role='dialog'][aria-modal='true']{max-width:none !important}
+.cxm-preview:focus-visible{outline:none}
+.cxm-preview-head{flex:none;display:flex;align-items:center;gap:8px;
+  padding:10px 14px;border-bottom:1px solid var(--dsw-alias-border-l2-darkmode-thin)}
+.cxm-preview-titles{display:flex;flex-direction:column;gap:2px;min-width:0}
+.cxm-preview-name{font-size:14px;line-height:20px;font-weight:600;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 路径一行放不下：让它折成两行，比砍掉尾巴有用——砍掉的正好是目录和文件名。 */
+.cxm-preview-path{font-size:12px;line-height:16px;color:var(--dsw-alias-label-secondary);
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+  overflow:hidden;word-break:break-all}
+.cxm-preview-back,.cxm-preview-close{flex:none;display:grid;place-items:center;width:28px;height:28px;
+  border:0;border-radius:var(--dsw-radius-sm);background:none;padding:0;
+  color:var(--dsw-alias-label-secondary);cursor:pointer}
+.cxm-preview-back{margin-right:2px}
+.cxm-preview-back svg{transform:rotate(180deg)}
+.cxm-preview-close{margin-left:auto}
+.cxm-preview-back:hover,.cxm-preview-close:hover{background:var(--dsw-alias-interactive-bg-hover-solid)}
+.cxm-preview-back:focus-visible,.cxm-preview-close:focus-visible{
+  outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:1px}
+.cxm-preview-body{flex:1;min-height:0;overflow:auto;padding:14px 16px 28px;
+  -webkit-overflow-scrolling:touch}
+.cxm-preview-figure{display:flex;align-items:center;justify-content:center;width:100%;
+  min-height:100%;border:0;background:none;padding:0;cursor:default}
+.cxm-preview-figure[data-zoomable='true']{cursor:zoom-in}
+.cxm-preview-figure[data-zoomable='true']:focus-visible{
+  outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);outline-offset:2px}
+/* 1:1 看细节：图比屏幕宽，横向纵向都靠 .cxm-preview-body 滚。 */
+.cxm-preview-figure[data-zoom='true']{display:block;min-height:0;cursor:zoom-out;text-align:left}
+.cxm-preview-figure[data-zoom='true'] .cxm-preview-img{max-width:none;max-height:none;margin:0}
+.cxm-preview-img{display:block;max-width:100%;height:auto;margin:0 auto;
+  border-radius:var(--dsw-radius-md);background:var(--dsw-alias-interactive-bg-hover)}
+.cxm-preview-foot{flex:none;text-align:center;font-size:12px;line-height:16px;
+  color:var(--dsw-alias-label-secondary);
+  padding:8px 16px max(10px, env(safe-area-inset-bottom))}
+.cxm-preview-note{color:var(--dsw-alias-label-secondary);font-size:13px;line-height:20px;
+  padding:6px 0}
+.cxm-preview-code{font-family:var(--ds-font-family-code);font-size:12px;line-height:18px}
+.cxm-preview-line{display:flex;gap:12px}
+.cxm-preview-line[data-hit='true']{background:var(--dsw-alias-interactive-bg-hover-solid);
+  border-radius:2px}
+.cxm-preview-ln{flex:none;width:3.5em;text-align:right;
+  color:var(--dsw-alias-label-tertiary);user-select:none}
+/* 手机上不横向滚代码：一行折下来，点了「:行号」就能直接读到那一行。 */
+.cxm-preview-src{white-space:pre-wrap;overflow-wrap:anywhere}
+.cxm-preview-entry{display:flex;align-items:center;gap:8px;width:100%;border:0;
+  background:none;padding:7px 6px;font:inherit;font-size:13px;
+  color:var(--dsw-alias-label-primary);text-align:left;
+  border-radius:var(--dsw-radius-sm);cursor:pointer}
+.cxm-preview-entry:hover{background:var(--dsw-alias-interactive-bg-hover-solid)}
+.cxm-preview-entry:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);
+  outline-offset:-2px}
+.cxm-preview-entry[data-dir='true'] .cxm-preview-entry-name{font-weight:500}
+.cxm-preview-entry-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cxm-preview-entry-size{margin-left:auto;flex:none;font-size:12px;
+  color:var(--dsw-alias-label-tertiary)}
 /* DSH 的 .card 只有 padding-top:8px —— 左右和下边距是里面 .input 的
    4px 8px 0 14px 和 .row 的 2px 8px 6px 自己带的。这里以前多给了 8px，
    结果控件离卡片边 16px、文字离边 22px，比 DSH 往里缩了一圈，窄屏上更挤。 */
@@ -1461,6 +1569,18 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
       )
     }
 
+    /** 关闭：两条对角线。预览层的右上角用。 */
+    function CloseGlyph() {
+      return h(
+        Glyph,
+        null,
+        h('path', {
+          d: 'M4.4 4.4 11.6 11.6M11.6 4.4 4.4 11.6',
+          stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round',
+        }),
+      )
+    }
+
     /** 点赞 / 点踩：一个拇指，data-flip 时上下翻转。 */
     function ThumbGlyph({ down = false }) {
       return h(
@@ -1753,14 +1873,26 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
      *
      * It builds React elements rather than HTML strings. Text is only ever handed to
      * React as text, so a message containing `<script>` renders as those characters and
-     * there is no sanitising step that can be forgotten. The only attribute taken from
-     * the message is a link `href`, and that is scheme-checked first.
+     * there is no sanitising step that can be forgotten. The only attributes taken from
+     * the message are a link `href` (scheme-checked first) and the same `href` as a
+     * tooltip on local-file links.
+     *
+     * Codex writes local paths as ordinary Markdown links — `[截图](/tmp/x.png)`,
+     * `[实现](/Users/…/editor.tsx:149)`, `[证据](/Users/…/evidence)`. The browser
+     * cannot open those, so they become buttons that open the file preview layer;
+     * the backend decides what the path actually is.
      */
 
     const SAFE_SCHEMES = /^(https?:|mailto:)/i
+    // Codex 还会用 Markdown 链接指本机文件：[4001 超高行截图](/tmp/x.png)、
+    // [查看实现](/Users/…/editor_layer.tsx:149)、[证据目录](/Users/…/evidence)。
+    // 浏览器打不开这些路径，所以做成可点链接，点开由插件的预览层读出来看。
+    // 只认绝对路径、~/ 和 file://：相对的写法在正文里多半是文档里的示例
+    // （实测 7000 多条全是引用的 skill 文档），拿会话目录去猜会点开一堆错文件。
+    const LOCAL_PATH = /^(?:\/(?!\/)|~\/|file:\/\/)/i
 
     /** Inline spans: code, bold, italic, strikethrough, links. */
-    function renderInline(text, keyPrefix, h, onZoom = null) {
+    function renderInline(text, keyPrefix, h, onZoom = null, onFile = null) {
       const out = []
       let rest = text
       let n = 0
@@ -1810,32 +1942,47 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
               h(
                 'a',
                 { key: key(), className: 'cxm-md-link', href, target: '_blank', rel: 'noreferrer noopener' },
-                ...renderInline(m[1], key(), h, onZoom),
+                ...renderInline(m[1], key(), h, onZoom, onFile),
+              ),
+            )
+          } else if (onFile && LOCAL_PATH.test(href)) {
+            // 本机文件：做成可点的链接，点开在面板里预览（图片 / 源码 / 目录）。
+            push(
+              h(
+                'button',
+                {
+                  key: key(),
+                  type: 'button',
+                  className: 'cxm-md-link cxm-md-file',
+                  title: href,
+                  onClick: () => onFile(href),
+                },
+                ...renderInline(m[1], key(), h, onZoom, onFile),
               ),
             )
           } else {
             // A javascript:/data: link keeps its label but is not made clickable.
-            push(h('span', { key: key() }, ...renderInline(m[1], key(), h, onZoom)))
+            push(h('span', { key: key() }, ...renderInline(m[1], key(), h, onZoom, onFile)))
           }
           rest = rest.slice(m[0].length)
           continue
         }
         m = /^\*\*([\s\S]+?)\*\*/.exec(rest)
         if (m) {
-          push(h('strong', { key: key() }, ...renderInline(m[1], key(), h, onZoom)))
+          push(h('strong', { key: key() }, ...renderInline(m[1], key(), h, onZoom, onFile)))
           rest = rest.slice(m[0].length)
           continue
         }
         m = /^~~([\s\S]+?)~~/.exec(rest)
         if (m) {
-          push(h('del', { key: key() }, ...renderInline(m[1], key(), h, onZoom)))
+          push(h('del', { key: key() }, ...renderInline(m[1], key(), h, onZoom, onFile)))
           rest = rest.slice(m[0].length)
           continue
         }
         // Single-char emphasis, but not the `*` of a `**` run that failed above.
         m = /^\*([^*\n]+)\*/.exec(rest)
         if (m) {
-          push(h('em', { key: key() }, ...renderInline(m[1], key(), h, onZoom)))
+          push(h('em', { key: key() }, ...renderInline(m[1], key(), h, onZoom, onFile)))
           rest = rest.slice(m[0].length)
           continue
         }
@@ -1865,7 +2012,7 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
     const isTableDivider = (line) => /^\s*\|?[\s:-]*-[\s:|-]*\|?\s*$/.test(line) && line.includes('-')
 
     /** Parse a block of Markdown into block-level React nodes. */
-    function renderBlocks(source, keyPrefix, h, onZoom = null) {
+    function renderBlocks(source, keyPrefix, h, onZoom = null, onFile = null) {
       const lines = source.replace(/\r\n?/g, '\n').split('\n')
       const blocks = []
       let i = 0
@@ -1912,7 +2059,7 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
           blocks.push(h(`h${level}`, {
             key: key(),
             className: `cxm-md-h cxm-md-h${level}`,
-          }, ...renderInline(head[2].trim(), key(), h, onZoom)))
+          }, ...renderInline(head[2].trim(), key(), h, onZoom, onFile)))
           i += 1
           continue
         }
@@ -1932,7 +2079,7 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
             i += 1
           }
           blocks.push(
-            h('blockquote', { key: key(), className: 'cxm-md-quote' }, ...renderBlocks(body.join('\n'), key(), h, onZoom)),
+            h('blockquote', { key: key(), className: 'cxm-md-quote' }, ...renderBlocks(body.join('\n'), key(), h, onZoom, onFile)),
           )
           continue
         }
@@ -1959,7 +2106,7 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
                   h(
                     'tr',
                     null,
-                    header.map((cell, c) => h('th', { key: c }, ...renderInline(cell, `${key()}:h${c}`, h, onZoom))),
+                    header.map((cell, c) => h('th', { key: c }, ...renderInline(cell, `${key()}:h${c}`, h, onZoom, onFile))),
                   ),
                 ),
                 h(
@@ -1970,7 +2117,7 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
                       'tr',
                       { key: r },
                       header.map((_, c) =>
-                        h('td', { key: c }, ...renderInline(row[c] ?? '', `${key()}:r${r}c${c}`, h, onZoom)),
+                        h('td', { key: c }, ...renderInline(row[c] ?? '', `${key()}:r${r}c${c}`, h, onZoom, onFile)),
                       ),
                     ),
                   ),
@@ -2017,7 +2164,7 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
                 ordered ? 'ol' : 'ul',
                 { key: key(), className: 'cxm-md-list' },
                 group.map((it, idx) =>
-                  h('li', { key: idx }, ...renderInline(it.text, `${key()}:li${idx}`, h, onZoom)),
+                  h('li', { key: idx }, ...renderInline(it.text, `${key()}:li${idx}`, h, onZoom, onFile)),
                 ),
               ),
             )
@@ -2035,7 +2182,7 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
           i += 1
         }
         if (para.length > 0) {
-          blocks.push(h('p', { key: key(), className: 'cxm-md-p' }, ...renderInline(para.join(' '), key(), h, onZoom)))
+          blocks.push(h('p', { key: key(), className: 'cxm-md-p' }, ...renderInline(para.join(' '), key(), h, onZoom, onFile)))
         } else {
           i += 1 // guard against a line that matched nothing
         }
@@ -2049,11 +2196,11 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
      * @param h - React.createElement.
      * @param keyPrefix - stable prefix for keys.
      */
-    function renderMarkdown(text, h, keyPrefix = 'md', onZoom = null) {
+    function renderMarkdown(text, h, keyPrefix = 'md', onZoom = null, onFile = null) {
       // One wrapper carries the Markdown typography token, so the prose inherits
       // --dsw-font-markdown-base and the first/last-margin collapse can be scoped to
       // the message instead of the whole bubble.
-      return h('div', { className: 'cxm-md' }, ...renderBlocks(text, keyPrefix, h, onZoom))
+      return h('div', { className: 'cxm-md' }, ...renderBlocks(text, keyPrefix, h, onZoom, onFile))
     }
 
     /** One row in the left list. Selecting it drives the conversation pane. */
@@ -2656,6 +2803,236 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
       )
     }
 
+    // 预览层一次渲染多少行正文。一个 256KB 的日志能有上万行，全铺出来手机上会卡；
+    // 带行号的链接也只需要目标行附近，所以按窗口渲染。
+    const PREVIEW_TEXT_LINES = 1200
+    const joinPath = (dir, name) => `${String(dir).replace(/[\\/]+$/, '')}/${name}`
+
+    /**
+     * 本机文件的预览层：点开对话里 [截图](/tmp/x.png) 这类链接时出现。
+     * 内容由插件后端读（浏览器打不开 file:// 路径），按后端给的 kind 分四种形态：
+     * 图片铺开看、文本带行号（链接带 :行号 就滚到那一行）、目录列一层、其它说明一下。
+     */
+    function FilePreview({ t, href, onClose }) {
+      // 目录能一层层点进去，「上一级」得知道来路，所以用栈记路径。
+      const [stack, setStack] = useState([href])
+      const [state, setState] = useState({ phase: 'loading' })
+      // 截图按宽度铺满还是按原尺寸看：手机上铺满只有三百多像素，细节还是糊的，
+      // 所以点一下切到 1:1。canZoom 由图片加载后量出来，比容器还小的图就别提示。
+      const [zoomed, setZoomed] = useState(false)
+      const [canZoom, setCanZoom] = useState(false)
+      const bodyRef = useRef(null)
+      const shellRef = useRef(null)
+      const current = stack[stack.length - 1]
+
+      useEffect(() => {
+        let alive = true
+        setState({ phase: 'loading' })
+        setZoomed(false)
+        setCanZoom(false)
+        call('POST', 'codex-monitor/file', { path: current })
+          .then((payload) => {
+            if (alive) setState({ phase: 'ready', data: payload?.data ?? null })
+          })
+          .catch((error) => {
+            if (alive) setState({ phase: 'error', error: String(error?.message ?? error) })
+          })
+        return () => {
+          alive = false
+        }
+      }, [current])
+
+      // 打开就把焦点拿过来：Esc 关闭，Tab 也不会跑到后面的对话里。
+      useEffect(() => {
+        shellRef.current?.focus?.()
+      }, [])
+
+      // 带行号的链接，把那一行滚到眼前——不然打开还是文件开头，等于没定位。
+      // 不用 scrollIntoView：它连后面的对话一起滚；自己算 scrollTop，并让顶边
+      // 落在整行上，否则顶上会露出半行字。
+      useEffect(() => {
+        const box = bodyRef.current
+        if (!box) return
+        const hit = box.querySelector('[data-hit="true"]')
+        if (!hit) {
+          box.scrollTop = 0
+          return
+        }
+        const boxTop = box.getBoundingClientRect().top
+        const target = box.scrollTop + hit.getBoundingClientRect().top - boxTop
+          - box.clientHeight / 2 + hit.offsetHeight / 2
+        box.scrollTop = Math.max(0, target)
+      }, [state])
+
+      const data = state.phase === 'ready' ? state.data : null
+      const shownPath = data?.path ?? current
+
+      const textBody = (file) => {
+        const all = String(file.text ?? '').split('\n')
+        const hitLine = file.line && file.line > 0 ? file.line : 0
+        let from = 0
+        if (all.length > PREVIEW_TEXT_LINES) {
+          const half = Math.floor(PREVIEW_TEXT_LINES / 2)
+          from = hitLine > half ? Math.min(hitLine - half, all.length - PREVIEW_TEXT_LINES) : 0
+        }
+        const slice = all.slice(from, from + PREVIEW_TEXT_LINES)
+        return h(
+          'div',
+          null,
+          h(
+            'div',
+            { className: 'cxm-preview-code' },
+            slice.map((line, index) => {
+              const no = from + index + 1
+              return h(
+                'div',
+                {
+                  key: no,
+                  className: 'cxm-preview-line',
+                  'data-hit': hitLine === no ? 'true' : 'false',
+                },
+                h('span', { className: 'cxm-preview-ln' }, String(no)),
+                h('span', { className: 'cxm-preview-src' }, line),
+              )
+            }),
+          ),
+          file.truncated || all.length > PREVIEW_TEXT_LINES
+            ? h('div', { className: 'cxm-preview-note' }, t('file.truncated'))
+            : null,
+        )
+      }
+
+      const dirBody = (folder) => {
+        const entries = folder.entries ?? []
+        return h(
+          'div',
+          null,
+          entries.length === 0
+            ? h('div', { className: 'cxm-preview-note' }, t('file.emptyDir'))
+            : entries.map((entry) =>
+                h(
+                  'button',
+                  {
+                    key: entry.name,
+                    type: 'button',
+                    className: 'cxm-preview-entry',
+                    'data-dir': entry.dir ? 'true' : 'false',
+                    onClick: () => setStack((prev) => [...prev, joinPath(folder.path, entry.name)]),
+                  },
+                  h('span', { className: 'cxm-preview-entry-name' }, entry.dir ? `${entry.name}/` : entry.name),
+                  entry.dir
+                    ? null
+                    : h('span', { className: 'cxm-preview-entry-size' }, humanSize(entry.size)),
+                ),
+              ),
+          folder.truncated ? h('div', { className: 'cxm-preview-note' }, t('file.truncated')) : null,
+        )
+      }
+
+      let body = null
+      let footer = null
+      if (state.phase === 'loading') {
+        body = h('div', { className: 'cxm-preview-note' }, t('file.loading'))
+      } else if (state.phase === 'error') {
+        body = h('div', { className: 'cxm-preview-note' }, t('file.error', { error: state.error }))
+      } else if (!data || data.ok === false) {
+        body = h(
+          'div',
+          { className: 'cxm-preview-note' },
+          data?.kind === 'denied' ? t('file.denied') : t('file.missing'),
+        )
+      } else if (data.kind === 'image') {
+        const toggle = () => {
+          if (canZoom) setZoomed((value) => !value)
+        }
+        footer = canZoom
+          ? h(
+              'div',
+              { className: 'cxm-preview-foot' },
+              t(zoomed ? 'file.zoomOut' : 'file.zoomIn'),
+            )
+          : null
+        body = h(
+          'button',
+            {
+              key: 'figure',
+              type: 'button',
+              className: 'cxm-preview-figure',
+              'data-zoom': zoomed ? 'true' : 'false',
+              'data-zoomable': canZoom ? 'true' : 'false',
+              onClick: toggle,
+              title: canZoom ? t(zoomed ? 'file.zoomOut' : 'file.zoomIn') : null,
+            },
+            h('img', {
+              className: 'cxm-preview-img',
+              src: data.dataUrl,
+              alt: t('file.imageAlt'),
+              onLoad: (event) => {
+                const img = event.currentTarget
+                setCanZoom(img.naturalWidth > img.clientWidth + 8)
+              },
+            }),
+        )
+      } else if (data.kind === 'dir') {
+        body = dirBody(data)
+      } else if (data.kind === 'text') {
+        body = textBody(data)
+      } else {
+        body = h('div', { className: 'cxm-preview-note' }, t('file.binary', { size: humanSize(data.size) }))
+      }
+
+      return h(
+        'div',
+        {
+          className: 'cxm-preview',
+          role: 'dialog',
+          'aria-modal': 'true',
+          'aria-label': t('file.imageAlt'),
+          tabIndex: -1,
+          ref: shellRef,
+          onKeyDown: (event) => {
+            if (event.key === 'Escape') onClose()
+          },
+        },
+        h(
+          'div',
+          { className: 'cxm-preview-head' },
+          stack.length > 1
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'cxm-preview-back',
+                  title: t('file.back'),
+                  'aria-label': t('file.back'),
+                  onClick: () => setStack((prev) => prev.slice(0, -1)),
+                },
+                ChevronGlyph(),
+              )
+            : null,
+          h(
+            'div',
+            { className: 'cxm-preview-titles' },
+            h('div', { className: 'cxm-preview-name', title: shownPath }, baseName(shownPath)),
+            h('div', { className: 'cxm-preview-path', title: shownPath }, shownPath),
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'cxm-preview-close',
+              title: t('file.close'),
+              'aria-label': t('file.close'),
+              onClick: onClose,
+            },
+            CloseGlyph(),
+          ),
+        ),
+        h('div', { className: 'cxm-preview-body', ref: bodyRef }, body),
+        footer,
+      )
+    }
+
     /** One transcript entry: a message bubble, or a collapsed action line. */
     /**
      * 一轮里的中间过程：默认收起，只露一行「用时 X」，点开才看到命令和阶段说明。
@@ -2665,6 +3042,8 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
       const [open, setOpen] = useState(false)
       // 折叠块里的正文同样可能带图，点开也要能放大。
       const [zoom, setZoom] = useState(null)
+      // 折叠块里也可能有指向本机文件的链接，点开同样要能预览。
+      const [preview, setPreview] = useState(null)
       const rows = entry.entries ?? []
       const time = elapsed(entry.durationMs)
       const label = time ? t('work.elapsed', { time }) : t('work.steps', { n: rows.length })
@@ -2701,7 +3080,7 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
                   : h(
                       'div',
                       { key: index, className: 'cxm-work-say' },
-                      renderMarkdown(row.text, h, 'agent', setZoom),
+                      renderMarkdown(row.text, h, 'agent', setZoom, setPreview),
                     ),
               ),
             )
@@ -2724,12 +3103,22 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
               h('img', { className: 'cxm-zoom-img', src: zoom, alt: '' }),
             )
           : null,
+        preview
+          ? h(FilePreview, {
+              key: `preview:${preview}`,
+              t,
+              href: preview,
+              onClose: () => setPreview(null),
+            })
+          : null,
       )
     }
 
     function Entry({ t, entry, cwd }) {
       // 点缩略图放大看。放在这里而不是全局，是因为一次只会展开一张。
       const [zoom, setZoom] = useState(null)
+      // 点正文里指向本机文件的链接时，在这里挂预览层（一次只开一个）。
+      const [preview, setPreview] = useState(null)
       // 复制成功要当场给个反馈（勾），否则用户不知道点没点上。
       const [copied, setCopied] = useState(false)
       useEffect(() => {
@@ -2796,7 +3185,11 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
               { className: 'cxm-bubble' },
               // Codex replies in Markdown; the user's own text stays literal, since it is
               // whatever they typed and reinterpreting it as markup would be surprising.
-              entry.text ? (mine ? entry.text : renderMarkdown(entry.text, h, 'agent', setZoom)) : null,
+              entry.text
+                ? mine
+                  ? entry.text
+                  : renderMarkdown(entry.text, h, 'agent', setZoom, setPreview)
+                : null,
             )
           : null,
         entry.questions && entry.questions.length > 0
@@ -2849,26 +3242,40 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
             )
           : null,
       )
-      if (!zoom) return body
-      return [
-        body,
-        h(
-          'div',
-          {
-            key: 'zoom',
-            className: 'cxm-zoom',
-            role: 'dialog',
-            'aria-modal': 'true',
-            'aria-label': t('chat.imageAlt', { n: 1 }),
-            tabIndex: 0,
-            onClick: () => setZoom(null),
-            onKeyDown: (event) => {
-              if (event.key === 'Escape') setZoom(null)
+      // 放大看图和文件预览都挂在消息外层；同时只会开一个。
+      const overlays = []
+      if (zoom) {
+        overlays.push(
+          h(
+            'div',
+            {
+              key: 'zoom',
+              className: 'cxm-zoom',
+              role: 'dialog',
+              'aria-modal': 'true',
+              'aria-label': t('chat.imageAlt', { n: 1 }),
+              tabIndex: 0,
+              onClick: () => setZoom(null),
+              onKeyDown: (event) => {
+                if (event.key === 'Escape') setZoom(null)
+              },
             },
-          },
-          h('img', { className: 'cxm-zoom-img', src: zoom, alt: '' }),
-        ),
-      ]
+            h('img', { className: 'cxm-zoom-img', src: zoom, alt: '' }),
+          ),
+        )
+      }
+      if (preview) {
+        overlays.push(
+          h(FilePreview, {
+            key: `preview:${preview}`,
+            t,
+            href: preview,
+            onClose: () => setPreview(null),
+          }),
+        )
+      }
+      if (overlays.length === 0) return body
+      return [body, ...overlays]
     }
 
     /**
