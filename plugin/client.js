@@ -109,6 +109,30 @@ window.__ModuleLoader__.load({
         + '回到原会话就能看到进度。',
       'reply.handedOverUncertain': '这条消息可能已经在排队，但未能确认。'
         + '请到原会话确认，不要重复发送。',
+      // 附件：图会先传到插件自己的目录，再交给 Codex。两条投递路径不一样——
+      // 自己投递能直接送图，交给桌面端排队只能送路径，所以回执分开写。
+      'attach.add': '添加图片',
+      'attach.remove': '移除这张图',
+      'attach.uploading': '正在上传…',
+      'attach.failed': '图片没传上去：{error}',
+      'attach.handedOver': '图片已随消息交给桌面端（给的是本机路径，它会自己打开）。',
+      'attach.defaultAsk': '请看这些图。',
+      // 模型选择：模型和推理档位都由 Codex 自己记在会话上，插件只是替它下一道指令。
+      'model.pick': '模型与推理档位',
+      'model.choose': '选模型',
+      'model.models': '模型',
+      'model.effort': '推理档位',
+      'model.failed': '拿不到模型列表：{error}',
+      'model.loading': '正在读取模型列表…',
+      'model.locked': '这个会话正开在 Codex 桌面端里，模型由它决定。'
+        + '把那个会话关掉，就能在这里切模型。',
+      'model.notApplied': '模型由 Codex 桌面端决定，这次选的没有生效。',
+      'effort.low': '低',
+      'effort.medium': '中',
+      'effort.high': '高',
+      'effort.xhigh': '很高',
+      'effort.max': '最高',
+      'effort.ultra': '极致',
       'chat.imageAlt': '用户附的图 {n}',
       'reply.note': 'Enter 发送，Shift+Enter 换行。追加为新的一轮，不打断正在跑的任务。',
       'reply.options': 'Codex 给出的选项（点击填入，需你自己发送）：',
@@ -193,6 +217,27 @@ window.__ModuleLoader__.load({
         + ' It will pick it up and run it in the original session, at its own pace.',
       'reply.handedOverUncertain': 'This message may already be queued, but that could not be confirmed.'
         + ' Check the original session before sending again.',
+      'attach.add': 'Add images',
+      'attach.remove': 'Remove this image',
+      'attach.uploading': 'Uploading…',
+      'attach.failed': 'Could not upload the image: {error}',
+      'attach.handedOver': 'The image went with the message as a local path; Codex will open it itself.',
+      'attach.defaultAsk': 'Take a look at these images.',
+      'model.pick': 'Model and reasoning effort',
+      'model.choose': 'Choose model',
+      'model.models': 'Model',
+      'model.effort': 'Reasoning effort',
+      'model.failed': 'Could not load the model list: {error}',
+      'model.loading': 'Loading the model list…',
+      'model.locked': 'This session is open in Codex desktop, which owns the model. '
+        + 'Close it there to switch models here.',
+      'model.notApplied': 'Codex desktop owns the model, so this choice did not take effect.',
+      'effort.low': 'Low',
+      'effort.medium': 'Medium',
+      'effort.high': 'High',
+      'effort.xhigh': 'X-High',
+      'effort.max': 'Max',
+      'effort.ultra': 'Ultra',
       'chat.imageAlt': 'Attached image {n}',
       'reply.note': 'Enter sends, Shift+Enter for a new line. Appends a new turn without interrupting running work.',
       'reply.options': 'Options Codex offered (click to fill in, you still send):',
@@ -781,20 +826,80 @@ button.cxm-files-head:focus-visible{outline:none;
   font-family:inherit;font-size:var(--dsh-content-font-size,14px);
   line-height:calc(24px + var(--dsh-content-font-delta,0px));outline:none}
 /* 卡片里那一行控件：DSH 的 .uV2eYG_row —— padding 2px 8px 6px 是它自己的内边距，
-   不要再往 dock 上加。DSH 左边还有个附件「+」，插件没有上传通道（codex queue 只
-   带文本），所以那半边不画，只留右边的模型标签 + 发送键，靠 margin-left:auto 顶到右边。 */
+   不要再往 dock 上加。左边是附件「+」，右边是模型选择器 + 发送键，两端对齐。
+   「+」真的能传图：浏览器把图传给插件（存到 ~/.codex-monitor/uploads），
+   自己投递时作为 localImage 送给 Codex；会话被桌面端占着时退化成正文里的
+   绝对路径（Codex 会自己 view_image 打开）。 */
 .cxm-card-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;
   gap:12px;padding:2px 8px 6px;min-width:0;container-type:inline-size}
 .cxm-trailing{flex:none;margin-left:auto;display:flex;align-items:center;gap:12px;
   min-width:0}
 @container (max-width:560px){.cxm-card-row{gap:8px}}
-/* 模型与推理档位：只显示，不能选。DSH 那里是个 28px 高的下拉（右侧带箭头），
-   但模型是 Codex 会话自己的设置，插件没有改它的通道——画个箭头就是个骗人的控件，
-   所以这里就是一个次要色的标签。 */
-.cxm-model{max-width:220px;height:28px;padding:0 8px;border:none;
+/* 模型与推理档位：真的能选。Codex 的 turn/start 接受 model/effort 覆盖，而且会把
+   新值记回会话，所以选一次之后桌面端打开看到的也是新模型。
+   会话被桌面端占着时（dispatch=queue）选择器变成只读：点它只会说明原因，
+   不画一个点了没反应的箭头。 */
+.cxm-model-wrap{position:relative;display:flex;min-width:0}
+.cxm-model{display:inline-flex;align-items:center;gap:4px;max-width:220px;height:28px;
+  padding:0 8px;border:0;background:none;
   border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-secondary);
   font-family:inherit;font-size:13px;font-weight:500;line-height:28px;
-  white-space:nowrap;text-overflow:ellipsis;overflow:hidden;cursor:default}
+  white-space:nowrap;overflow:hidden;cursor:pointer}
+.cxm-model-label{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.cxm-model svg{flex:none;opacity:.7}
+@media (hover:hover){.cxm-model:hover:not([data-locked='true']){
+  background:var(--dsw-alias-interactive-bg-hover);
+  color:var(--dsw-alias-label-primary)}}
+.cxm-model[data-locked='true']{cursor:default;opacity:.75}
+.cxm-model:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);
+  outline-offset:-2px}
+/* 选择器弹出层：贴着输入卡片上沿往上开，不让面板被视口底边裁掉。 */
+.cxm-picker{position:absolute;right:0;bottom:calc(100% + 8px);z-index:6;
+  display:flex;flex-direction:column;gap:2px;box-sizing:border-box;
+  min-width:220px;max-width:min(320px,80vw);max-height:min(56vh,420px);overflow:auto;
+  padding:6px;border:.5px solid var(--dsw-alias-border-l2);
+  border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-input-major);
+  box-shadow:var(--dsw-elevation-soft)}
+.cxm-picker-head{padding:4px 8px 2px;color:var(--dsw-alias-label-tertiary);
+  font-size:11px;line-height:16px}
+.cxm-picker-item{display:flex;flex-direction:column;gap:1px;text-align:left;
+  border:0;background:none;border-radius:var(--dsw-radius-sm);padding:6px 8px;
+  cursor:pointer;font-family:inherit;color:var(--dsw-alias-label-primary)}
+.cxm-picker-item[data-active='true']{background:var(--dsw-alias-interactive-bg-hover)}
+@media (hover:hover){.cxm-picker-item:hover{background:var(--dsw-alias-interactive-bg-hover)}}
+.cxm-picker-name{font-size:13px;line-height:18px;font-weight:500}
+.cxm-picker-desc{font-size:11px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
+.cxm-efforts{display:flex;flex-wrap:wrap;gap:4px;padding:2px 8px 6px}
+.cxm-effort{border:.5px solid var(--dsw-alias-border-l2);background:none;
+  border-radius:999px;padding:2px 10px;font-family:inherit;font-size:12px;line-height:18px;
+  color:var(--dsw-alias-label-secondary);cursor:pointer}
+.cxm-effort[data-active='true']{border-color:var(--dsw-alias-brand-primary);
+  color:var(--dsw-alias-label-primary)}
+@media (hover:hover){.cxm-effort:hover{color:var(--dsw-alias-label-primary)}}
+.cxm-picker-note{padding:6px 8px;color:var(--dsw-alias-label-caption);
+  font-size:11px;line-height:16px;white-space:normal}
+/* 附件缩略图：64×64 方块（DSH 的附件同尺寸），右上角一个移除键。 */
+.cxm-file{display:none}
+.cxm-attach{display:flex;flex-wrap:wrap;gap:8px;padding:6px 14px 0}
+.cxm-thumb{position:relative;width:64px;height:64px;flex:none;overflow:hidden;
+  border-radius:var(--dsw-radius-lg);border:.5px solid var(--dsw-alias-border-l2);
+  background:var(--dsw-alias-interactive-bg-hover)}
+.cxm-thumb img{display:block;width:100%;height:100%;object-fit:cover}
+.cxm-thumb-x{position:absolute;top:2px;right:2px;display:grid;place-items:center;
+  width:18px;height:18px;padding:0;border:0;border-radius:50%;cursor:pointer;
+  background:rgba(0,0,0,.55);color:#fff;font-family:inherit;font-size:12px;line-height:1}
+.cxm-thumb-busy{display:grid;place-items:center;color:var(--dsw-alias-label-tertiary);
+  font-size:11px;line-height:14px;text-align:center;padding:6px}
+/* 附件「+」：和模型选择器同高（28px），图标按钮的样式。 */
+.cxm-attach-btn{display:grid;place-items:center;width:28px;height:28px;padding:0;
+  flex:none;border:0;background:none;border-radius:var(--dsw-radius-sm);
+  color:var(--dsw-alias-label-secondary);cursor:pointer}
+@media (hover:hover){.cxm-attach-btn:hover:not(:disabled){
+  background:var(--dsw-alias-interactive-bg-hover);
+  color:var(--dsw-alias-label-primary)}}
+.cxm-attach-btn:disabled{opacity:.4;cursor:default}
+.cxm-attach-btn:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);
+  outline-offset:-2px}
 /* 底部按钮行：DSH 的 .uV2eYG_dock，左右两端对齐由 .cxm-card-row 负责，
    dock 只剩上边距，这里保留给「选项按钮」那一行用。 */
 .cxm-dock{display:flex;align-items:center;justify-content:center;gap:12px;
@@ -1950,23 +2055,153 @@ button.cxm-files-head:focus-visible{outline:none;
       )
     }
 
+    // ── attachments ────────────────────────────────────────────────────────
+    // 一张 iPhone 截图原图就 4MB 起步，手机上传半天，而 Codex 自己读图也是按
+    // 1568px 长边算的。先在浏览器里缩到这个尺寸再传：既快，也不会因为太大被拒。
+    const IMAGE_MAX_EDGE = 1568
+    const IMAGE_MAX_CHARS = 3_000_000   // base64 长度，约 2.2MB 原图
+
+    function loadImageFile(file) {
+      return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file)
+        const image = new Image()
+        image.onload = () => resolve({ image, url })
+        image.onerror = () => {
+          URL.revokeObjectURL(url)
+          reject(new Error(file.name || 'image'))
+        }
+        image.src = url
+      })
+    }
+
+    /** 读成 data URL：长边缩到 1568，PNG 太肥就退 JPEG。 */
+    async function prepareImage(file) {
+      const { image, url } = await loadImageFile(file)
+      try {
+        const width = image.naturalWidth || image.width
+        const height = image.naturalHeight || image.height
+        const scale = Math.min(1, IMAGE_MAX_EDGE / Math.max(width, height, 1))
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.max(1, Math.round(width * scale))
+        canvas.height = Math.max(1, Math.round(height * scale))
+        canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height)
+        let data = canvas.toDataURL('image/png')
+        if (data.length > IMAGE_MAX_CHARS) data = canvas.toDataURL('image/jpeg', 0.9)
+        return { data, name: file.name || 'image.png' }
+      } finally {
+        URL.revokeObjectURL(url)
+      }
+    }
+
+    // 模型目录整页只拉一次（服务端自己还缓存 5 分钟）。标签上要显示「GPT-6.2 Sol」
+    // 这种名字，不能等用户点开选择器才去拉，否则一开始看到的是裸 id。
+    let catalogPromise = null
+    function loadCatalog() {
+      if (!catalogPromise) {
+        catalogPromise = call('POST', 'codex-monitor/models', {})
+          .then((payload) => payload?.data ?? { models: [] })
+          .catch((error) => {
+            // 失败不缓存，下次打开选择器还能再试一次。
+            catalogPromise = null
+            throw error
+          })
+      }
+      return catalogPromise
+    }
+
+    const EFFORT_KEY = {
+      low: 'effort.low',
+      medium: 'effort.medium',
+      high: 'effort.high',
+      xhigh: 'effort.xhigh',
+      max: 'effort.max',
+      ultra: 'effort.ultra',
+    }
+
     /** The composer: appends a turn; never answers on the user's behalf. */
-    function Composer({ t, threadId, model, effort, questions, onSent, onNote, onEcho, onEchoFailed }) {
+    function Composer({
+      t,
+      threadId,
+      model,
+      effort,
+      dispatch,
+      questions,
+      onSent,
+      onNote,
+      onEcho,
+      onEchoFailed,
+    }) {
       const [draft, setDraft] = useState('')
       const [busy, setBusy] = useState(false)
       const [picked, setPicked] = useState(null)
+      // 已经传上去的图：[{ path, name, url }]。url 是本地 data URL，只用来画缩略图。
+      const [shots, setShots] = useState([])
+      const [uploading, setUploading] = useState(false)
+      // 模型目录（含每个模型支持的推理档位），第一次打开选择器时拉一次。
+      const [catalog, setCatalog] = useState(null)
+      const [pickerOpen, setPickerOpen] = useState(false)
+      // 用户在这次打开面板之后选的模型/档位；null 表示没选过，沿用会话自己的设置。
+      const [choice, setChoice] = useState(null)
       const inputRef = useRef(null)
+      const fileRef = useRef(null)
+      const wrapRef = useRef(null)
 
       const options = (questions ?? []).flatMap((q) => q.options ?? [])
-      // DSH 的选择器把「模型 / 推理档位」写在一起，插件只读不能切。
-      const modelLabel = model ? (effort ? `${model} / ${effort}` : model) : null
+      // 会话被桌面端占着时只能走 codex queue 送文本，模型由它决定 —— 选择器只读，
+      // 点了会说清楚原因，而不是画一个按不动的箭头。
+      const canModel = dispatch !== 'queue' && dispatch !== 'busy'
+      const current = {
+        model: choice?.model ?? model ?? null,
+        effort: choice?.effort ?? effort ?? null,
+      }
+      const nameOf = (id) => (catalog?.models ?? []).find((m) => m.id === id)?.name ?? id
+      const effortLabel = (value) => (EFFORT_KEY[value] ? t(EFFORT_KEY[value]) : String(value ?? ''))
+      const modelLabel = current.model
+        ? [nameOf(current.model), current.effort ? effortLabel(current.effort) : null]
+            .filter(Boolean)
+            .join(' / ')
+        : null
+      // 老会话可能没记模型（model 列为空）。那时仍然要能换模型——显示一个「选模型」
+      // 的入口，而不是把整个键藏起来；藏起来等于这些会话永远换不了模型。
+      const chipLabel = modelLabel ?? (canModel ? t('model.choose') : null)
+      const knownModel = (id) => (catalog?.models ?? []).some((entry) => entry.id === id)
+      // 会话报的模型 id 还没进目录（或者目录还没回来）时，档位按默认模型那一组画：
+      // 总比一个档位都不显示强。
+      const currentEfforts =
+        (catalog?.models ?? []).find((entry) => entry.id === current.model)?.efforts
+        ?? (catalog?.models ?? []).find((entry) => entry.default)?.efforts
+        ?? []
+
+      // 一挂载就把目录取回来，标签才显示得出模型名。
+      useEffect(() => {
+        let live = true
+        loadCatalog()
+          .then((data) => { if (live) setCatalog(data) })
+          .catch(() => {})
+        return () => { live = false }
+      }, [])
 
       // Switching sessions must not carry a half-typed message into the new one.
       useEffect(() => {
         setDraft('')
         onNote?.(null)
         setPicked(null)
+        setShots([])
+        setChoice(null)
+        setPickerOpen(false)
       }, [threadId])
+
+      // 会话追上来了（新模型已经写回会话）就把本地那次选择收掉，
+      // 免得以后每条消息都再带一次覆盖。
+      useEffect(() => {
+        if (!choice) return
+        // 比的是「会话报上来的」模型和档位，不是 current：current 已经把 choice
+        // 算进去了，拿它比等于自问自答——刚选完就立刻被当成「会话追上了」清掉，
+        // 点模型菜单完全没反应。
+        if (model === choice.model && (choice.effort ?? null) === (effort ?? null)) {
+          setChoice(null)
+        }
+      }, [model, effort, choice])
 
       // 输入区跟着内容长高，最多 14 行（14 × 24 = 336），再多就在里面滚 —— 和
       // DSH 的 .scroll 一样。不写这段的话 textarea 只有 rows=1 那一行，打长句子
@@ -1978,26 +2213,109 @@ button.cxm-files-head:focus-visible{outline:none;
         el.style.height = `${Math.min(el.scrollHeight, 336)}px`
       }, [draft])
 
+      // 选择器是浮层：点外面或按 Esc 关掉。
+      useEffect(() => {
+        if (!pickerOpen) return undefined
+        const onDown = (event) => {
+          if (wrapRef.current && !wrapRef.current.contains(event.target)) setPickerOpen(false)
+        }
+        const onKey = (event) => {
+          if (event.key === 'Escape') setPickerOpen(false)
+        }
+        document.addEventListener('mousedown', onDown)
+        document.addEventListener('keydown', onKey)
+        return () => {
+          document.removeEventListener('mousedown', onDown)
+          document.removeEventListener('keydown', onKey)
+        }
+      }, [pickerOpen])
+
+      const addImages = async (files) => {
+        const list = Array.from(files ?? [])
+        if (list.length === 0) return
+        setUploading(true)
+        try {
+          for (const file of list) {
+            const prepared = await prepareImage(file)
+            // 图先落到插件自己的目录：Codex 的 localImage 要的是本机路径，
+            // 交给桌面端排队时更是只能给路径让它自己打开。
+            const result = await call('POST', 'codex-monitor/upload', prepared)
+            const saved = result?.data
+            if (!saved?.path) continue
+            setShots((current) => [
+              ...current,
+              { path: saved.path, name: saved.name ?? prepared.name, url: prepared.data },
+            ])
+          }
+        } catch (error) {
+          onNote?.({ ok: false, text: t('attach.failed', { error: error.message }) })
+        } finally {
+          setUploading(false)
+        }
+      }
+
+      const openPicker = async () => {
+        if (!canModel) {
+          // 只读不是死按钮：点一下说清楚为什么切不了。
+          onNote?.({ ok: false, text: t('model.locked') })
+          return
+        }
+        setPickerOpen((open) => !open)
+        if (catalog) return
+        try {
+          const result = await call('POST', 'codex-monitor/models', {})
+          setCatalog(result?.data ?? { models: [] })
+        } catch (error) {
+          onNote?.({ ok: false, text: t('model.failed', { error: error.message }) })
+        }
+      }
+
+      const pickModel = (entry) => {
+        setChoice({
+          model: entry.id,
+          // 换模型时档位要跟着它支持的那一组走，否则会送一个它不认识的档位。
+          // 要比的是「现在生效的档位」（会话报的或已选的），不是 pending 的 choice：
+          // 没选过档位时 choice 是 null，会把会话的 高 悄悄降回默认的 低。
+          effort: entry.efforts.includes(current.effort)
+            ? current.effort
+            : entry.defaultEffort || entry.efforts[0] || null,
+        })
+      }
+
+      const pickEffort = (value) => {
+        // 目录里没有的 id 不能下发给 Codex（它只认自己列出来的模型）。
+        setChoice({ model: knownModel(current.model) ? current.model : null, effort: value })
+      }
+
       const submit = async () => {
         const message = draft.trim()
-        if (!message || busy) return
+        if ((!message && shots.length === 0) || busy || uploading) return
         setBusy(true)
         onNote?.(null)
+        const sent = shots
         // 先把这条消息画到对话里，旁边挂个转圈。等回执回来再改状态：
         // 成功就等它落地（落地后自动消失），失败就换成红色叹号。
-        const echoId = onEcho?.(message) ?? null
+        const echoId = onEcho?.(message, sent.map((shot) => shot.url)) ?? null
+        const body = { threadId, message: message || t('attach.defaultAsk') }
+        if (choice?.model && knownModel(choice.model)) body.model = choice.model
+        if (choice?.effort) body.effort = choice.effort
+        if (sent.length > 0) body.images = sent.map((shot) => shot.path)
         try {
-          const result = await call('POST', 'codex-monitor/send', { threadId, message })
-          onNote?.({
-            ok: true,
-            text: result?.native
-              ? t('reply.handedOver')
-              : result?.uncertain
-                ? t('reply.handedOverUncertain')
+          const result = await call('POST', 'codex-monitor/send', body)
+          const notes = [
+            result?.uncertain
+              ? t('reply.handedOverUncertain')
+              : result?.native
+                ? t('reply.handedOver')
                 : t('reply.sent'),
-          })
+          ]
+          // 排队那条路图片是路径，模型是桌面端说了算 —— 都得如实说。
+          if (result?.native && sent.length > 0) notes.push(t('attach.handedOver'))
+          if (result?.modelApplied === false) notes.push(t('model.notApplied'))
+          onNote?.({ ok: true, text: notes.join(' ') })
           setDraft('')
           setPicked(null)
+          setShots([])
           onSent?.()
         } catch (error) {
           // 发失败了，把那条上屏的消息标成失败（叹号），同时保留草稿：
@@ -2044,6 +2362,36 @@ button.cxm-files-head:focus-visible{outline:none;
         h(
           'div',
           { className: 'cxm-card' },
+          // 附件缩略图排在输入区上面，和 DSH 的附件条一样：传上去就能看见，
+          // 每张右上角一个移除键。
+          shots.length > 0 || uploading
+            ? h(
+                'div',
+                { className: 'cxm-attach' },
+                shots.map((shot, index) =>
+                  h(
+                    'div',
+                    { className: 'cxm-thumb', key: shot.path },
+                    h('img', { src: shot.url, alt: shot.name, title: shot.name }),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'cxm-thumb-x',
+                        title: t('attach.remove'),
+                        'aria-label': t('attach.remove'),
+                        onClick: () =>
+                          setShots((list) => list.filter((_, i) => i !== index)),
+                      },
+                      '×',
+                    ),
+                  ),
+                ),
+                uploading
+                  ? h('div', { className: 'cxm-thumb cxm-thumb-busy' }, t('attach.uploading'))
+                  : null,
+              )
+            : null,
           // 输入区和占位提示叠在一个定位上下文里：提示是绝对定位的一行字，
           // 不参与 textarea 的排版，所以空着的时候输入区就是干干净净的 36px。
           h(
@@ -2076,59 +2424,168 @@ button.cxm-files-head:focus-visible{outline:none;
           h(
             'div',
             { className: 'cxm-card-row' },
-          h(
-            'div',
-            { className: 'cxm-trailing' },
-          model
-            ? h(
-                'span',
-                { className: 'cxm-model', title: modelLabel },
-                modelLabel,
-              )
-            : null,
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'cxm-send',
-              'aria-label': busy ? t('reply.sending') : t('reply.send'),
-              title: busy ? t('reply.sending') : t('reply.send'),
-              disabled: busy || draft.trim().length === 0,
-              onClick: submit,
-            },
-            // 图标和 DSH 一致：静止时是上箭头，发送中换成转圈。
-            busy
-              ? h(
-                  'svg',
-                  {
-                    className: 'cxm-send-spin',
-                    viewBox: '0 0 16 16',
-                    width: 16,
-                    height: 16,
-                    'aria-hidden': 'true',
-                  },
-                  h('circle', {
-                    cx: 8, cy: 8, r: 6, fill: 'none',
-                    stroke: 'currentColor', strokeOpacity: 0.35, strokeWidth: 2,
-                  }),
-                  h('path', {
-                    d: 'M8 2a6 6 0 0 1 6 6',
-                    fill: 'none', stroke: 'currentColor',
-                    strokeWidth: 2, strokeLinecap: 'round',
-                  }),
-                )
-              : h(
-                  'svg',
-                  { viewBox: '0 0 16 16', width: 16, height: 16, 'aria-hidden': 'true' },
-                  h('path', {
-                    d: 'M8.3125 0.980183C8.66767 1.0531 8.97902 1.20418 9.2627 1.43233C9.48724 1.61297 9.73029 1.85793 9.97949 2.10714L14.707 6.83468L13.293 8.24874L9 3.95577V15.0417H7V3.95577L2.70703 8.24874L1.29297 6.83468L6.02051 2.10714C6.26971 1.85793 6.51277 1.61297 6.7373 1.43233C6.97662 1.23986 7.28445 1.04402 7.6875 0.980183C7.8973 0.947006 8.1031 0.95516 8.3125 0.980183Z',
-                    fill: 'currentColor',
-                  }),
-                ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'cxm-attach-btn',
+                title: t('attach.add'),
+                'aria-label': t('attach.add'),
+                disabled: busy || uploading,
+                onClick: () => fileRef.current?.click(),
+              },
+              h(
+                'svg',
+                { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' },
+                h('path', {
+                  d: 'M8 3v10M3 8h10',
+                  stroke: 'currentColor',
+                  'stroke-width': 1.4,
+                  'stroke-linecap': 'round',
+                }),
+              ),
+            ),
+            // 真正的文件选择器，藏在按钮后面：accept 只放图片，支持一次选多张。
+            h('input', {
+              ref: fileRef,
+              className: 'cxm-file',
+              type: 'file',
+              accept: 'image/*',
+              multiple: true,
+              onChange: (event) => {
+                addImages(event.target.files)
+                event.target.value = ''
+              },
+            }),
+            h(
+              'div',
+              { className: 'cxm-trailing' },
+              chipLabel
+                ? h(
+                    'div',
+                    { className: 'cxm-model-wrap', ref: wrapRef },
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'cxm-model',
+                        'data-locked': canModel ? 'false' : 'true',
+                        'aria-haspopup': 'menu',
+                        'aria-expanded': pickerOpen ? 'true' : 'false',
+                        title: canModel ? t('model.pick') : t('model.locked'),
+                        onClick: openPicker,
+                      },
+                      h('span', { className: 'cxm-model-label' }, chipLabel),
+                      canModel
+                        ? h(
+                            'svg',
+                            { width: 12, height: 12, viewBox: '0 0 12 12', fill: 'none', 'aria-hidden': 'true' },
+                            h('path', {
+                              d: 'M3 4.5 6 7.5 9 4.5',
+                              stroke: 'currentColor',
+                              'stroke-width': 1.3,
+                              'stroke-linecap': 'round',
+                              'stroke-linejoin': 'round',
+                            }),
+                          )
+                        : null,
+                    ),
+                    pickerOpen
+                      ? h(
+                          'div',
+                          { className: 'cxm-picker', role: 'menu' },
+                          h('div', { className: 'cxm-picker-head' }, t('model.models')),
+                          (catalog?.models ?? []).map((entry) =>
+                            h(
+                              'button',
+                              {
+                                key: entry.id,
+                                type: 'button',
+                                role: 'menuitemradio',
+                                className: 'cxm-picker-item',
+                                'data-active': current.model === entry.id ? 'true' : 'false',
+                                'aria-checked': current.model === entry.id,
+                                onClick: () => pickModel(entry),
+                              },
+                              h('span', { className: 'cxm-picker-name' }, entry.name),
+                              entry.description
+                                ? h('span', { className: 'cxm-picker-desc' }, entry.description)
+                                : null,
+                            ),
+                          ),
+                          !catalog
+                            ? h('div', { className: 'cxm-picker-note' }, t('model.loading'))
+                            : null,
+                          currentEfforts.length > 0
+                            ? h('div', { className: 'cxm-picker-head' }, t('model.effort'))
+                            : null,
+                          currentEfforts.length > 0
+                            ? h(
+                                'div',
+                                { className: 'cxm-efforts' },
+                                currentEfforts.map((value) =>
+                                  h(
+                                    'button',
+                                    {
+                                      key: value,
+                                      type: 'button',
+                                      className: 'cxm-effort',
+                                      'data-active': current.effort === value ? 'true' : 'false',
+                                      'aria-pressed': current.effort === value,
+                                      onClick: () => pickEffort(value),
+                                    },
+                                    effortLabel(value),
+                                  ),
+                                ),
+                              )
+                            : null,
+                        )
+                      : null,
+                  )
+                : null,
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'cxm-send',
+                  'aria-label': busy ? t('reply.sending') : t('reply.send'),
+                  title: busy ? t('reply.sending') : t('reply.send'),
+                  disabled: busy || uploading || (!draft.trim() && shots.length === 0),
+                  onClick: submit,
+                },
+                // 图标和 DSH 一致：静止时是上箭头，发送中换成转圈。
+                busy
+                  ? h(
+                      'svg',
+                      {
+                        className: 'cxm-send-spin',
+                        viewBox: '0 0 16 16',
+                        width: 16,
+                        height: 16,
+                        'aria-hidden': 'true',
+                      },
+                      h('circle', {
+                        cx: 8, cy: 8, r: 6, fill: 'none',
+                        stroke: 'currentColor', strokeOpacity: 0.35, strokeWidth: 2,
+                      }),
+                      h('path', {
+                        d: 'M8 2a6 6 0 0 1 6 6',
+                        fill: 'none', stroke: 'currentColor',
+                        strokeWidth: 2, strokeLinecap: 'round',
+                      }),
+                    )
+                  : h(
+                      'svg',
+                      { viewBox: '0 0 16 16', width: 16, height: 16, 'aria-hidden': 'true' },
+                      h('path', {
+                        d: 'M8.3125 0.980183C8.66767 1.0531 8.97902 1.20418 9.2627 1.43233C9.48724 1.61297 9.73029 1.85793 9.97949 2.10714L14.707 6.83468L13.293 8.24874L9 3.95577V15.0417H7V3.95577L2.70703 8.24874L1.29297 6.83468L6.02051 2.10714C6.26971 1.85793 6.51277 1.61297 6.7373 1.43233C6.97662 1.23986 7.28445 1.04402 7.6875 0.980183C7.8973 0.947006 8.1031 0.95516 8.3125 0.980183Z',
+                        fill: 'currentColor',
+                      }),
+                    ),
+              ),
+            ),
           ),
-          ),   // .cxm-trailing
-          ),   // .cxm-card-row
-        ),     // .cxm-card
+        ),
       )
     }
 
@@ -2491,6 +2948,7 @@ button.cxm-files-head:focus-visible{outline:none;
           role: 'user',
           at: item.at,
           text: item.text,
+          images: item.images,
           echo: item.status,
         }))
       const entries = echoes.length ? [...base, ...echoes] : base
@@ -2525,7 +2983,7 @@ button.cxm-files-head:focus-visible{outline:none;
       }, [detail, session.id])
 
       // 上屏那一刻就把视图带到底部：自己发的消息自己得看得见。
-      const pushEcho = useCallback((text) => {
+      const pushEcho = useCallback((text, images) => {
         echoSeq.current += 1
         const id = `echo-${echoSeq.current}`
         stick.current = true
@@ -2536,6 +2994,9 @@ button.cxm-files-head:focus-visible{outline:none;
           {
             id,
             text,
+            // 附件先按本地的 data URL 画出来：图已经传上去了，历史里那条要等
+            // Codex 收下才有，不该让用户盯着一片空白等。
+            images: images && images.length > 0 ? images : undefined,
             status: 'sending',
             at: Date.now() / 1000,
             // 发出去那一刻历史里已有几条同文（含还在等的），用来认出哪条是自己。
@@ -2712,6 +3173,8 @@ button.cxm-files-head:focus-visible{outline:none;
           threadId: session.id,
           model: detail?.model ?? null,
           effort: detail?.reasoningEffort ?? null,
+          // direct：插件自己投递，模型/档位/图片都能带；queue：桌面端开着，只能送文本。
+          dispatch: detail?.dispatch ?? 'direct',
           questions,
           onSent,
           onNote: setNote,

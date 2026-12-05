@@ -6,6 +6,7 @@
 //
 // 不经过 DSH 进程、不碰 Codex 的任何写入，只用真实会话读数据。
 import { execSync } from 'node:child_process'
+import { existsSync, unlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -89,6 +90,51 @@ try {
 
   const missing = await hit('/codex-monitor/status', { items: 8 })
   check('/status rejects a missing threadId', missing.status === 400, `status=${missing.status}`)
+
+  // 投递路径决定 composer 能不能换模型：direct 才能带 model/effort/images。
+  check(
+    '/status reports the dispatch path',
+    ['direct', 'queue', 'busy'].includes(page.dispatch),
+    `dispatch=${page.dispatch}`,
+  )
+
+  // 模型目录：选择器靠它画名字和推理档位。空目录等于选择器是个空壳。
+  const models = await hit('/codex-monitor/models')
+  const catalog = models.body.data ?? {}
+  const list = catalog.models ?? []
+  check(
+    'GET /models returns a catalog',
+    models.status === 200 && list.length > 0,
+    `status=${models.status}, ${list.length} models, default=${catalog.default}`,
+  )
+  check(
+    'every model carries its effort levels',
+    list.length > 0 && list.every((m) => m.id && m.name && Array.isArray(m.efforts) && m.efforts.length > 0),
+  )
+
+  // 附件：浏览器传上来的图要落到插件自己的目录，返回绝对路径给 Codex。
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+  const upload = await hit('/codex-monitor/upload', { name: 'verify-host.png', data: png })
+  const saved = upload.body.data ?? {}
+  check(
+    'POST /upload saves the image and returns its path',
+    upload.status === 200 && typeof saved.path === 'string' && existsSync(saved.path),
+    `status=${upload.status}, path=${saved.path}`,
+  )
+  check(
+    'the upload keeps a readable file name',
+    typeof saved.path === 'string' && saved.path.endsWith('-verify-host.png'),
+    String(saved.name),
+  )
+  const rejected = await hit('/codex-monitor/upload', { name: 'notes.txt', data: 'data:text/plain;base64,aGk=' })
+  check('POST /upload rejects non-images', rejected.status === 400, `status=${rejected.status}`)
+  if (typeof saved.path === 'string' && saved.path.includes('/.codex-monitor/uploads/')) {
+    try {
+      unlinkSync(saved.path)
+    } catch {
+      /* already gone */
+    }
+  }
 } catch (error) {
   check('suite completed', false, String(error?.message ?? error))
 } finally {

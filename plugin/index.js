@@ -22,10 +22,15 @@ const STATE_ROUTE = '/codex-monitor/state'
 const STATUS_ROUTE = '/codex-monitor/status'
 const MORE_ROUTE = '/codex-monitor/more'
 const SEND_ROUTE = '/codex-monitor/send'
+const MODELS_ROUTE = '/codex-monitor/models'
+const UPLOAD_ROUTE = '/codex-monitor/upload'
 const PING_ROUTE = '/codex-monitor/ping'
 
 const CALL_TIMEOUT_MS = 120_000
 const READY_TIMEOUT_MS = 30_000
+// 普通请求（状态、对话）都很小；上传的图是 base64，得单独放宽。
+const BODY_LIMIT = 1_000_000
+const UPLOAD_LIMIT = 12_000_000
 
 /** Candidate interpreters, in preference order; the first that answers --version wins. */
 function probe(bin) {
@@ -58,12 +63,12 @@ function sendJson(res, status, body) {
   res.end(payload)
 }
 
-async function readBody(req) {
+async function readBody(req, limit = BODY_LIMIT) {
   const chunks = []
   let size = 0
   for await (const chunk of req) {
     size += chunk.length
-    if (size > 1_000_000) throw new Error('request body too large')
+    if (size > limit) throw new Error('request body too large')
     chunks.push(chunk)
   }
   if (chunks.length === 0) return {}
@@ -157,8 +162,8 @@ export function apply(ctx) {
     return starting
   }
 
-  /** POST to the resident server and return its parsed JSON. */
-  const call = async (path, body) => {
+  /** POST to the resident server and return its whole JSON body. */
+  const callRaw = async (path, body) => {
     const target = await ensureServer()
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), CALL_TIMEOUT_MS)
@@ -172,12 +177,22 @@ export function apply(ctx) {
         signal: controller.signal,
       })
       const payload = await response.json()
-      if (!payload?.ok) throw new Error(payload?.error ?? `HTTP ${response.status}`)
-      return payload.data
+      if (!payload?.ok) {
+        // Keep the python body on the error: 「会话被占着」要原样传到浏览器，
+        // 不然界面只能笼统地说「发送失败」。
+        throw Object.assign(new Error(payload?.error ?? `HTTP ${response.status}`), {
+          payload,
+          status: response.status,
+        })
+      }
+      return payload
     } finally {
       clearTimeout(timer)
     }
   }
+
+  /** POST to the resident server and return the `data` field. */
+  const call = async (path, body) => (await callRaw(path, body)).data
 
   ctx.effect(() => stop, 'codex-monitor: server')
 
@@ -278,6 +293,46 @@ export function apply(ctx) {
   ctx.effect(() =>
     ctx.webServer.register({
       kind: 'exact',
+      path: MODELS_ROUTE,
+      handler: async (req, res) => {
+        try {
+          const data = await call('/codex-monitor/models', {})
+          sendJson(res, 200, { ok: true, data })
+        } catch (error) {
+          sendJson(res, error?.missingPython ? 503 : 500, {
+            ok: false,
+            error: String(error?.message ?? error),
+          })
+        }
+      },
+    }),
+  )
+
+  ctx.effect(() =>
+    ctx.webServer.register({
+      kind: 'exact',
+      path: UPLOAD_ROUTE,
+      handler: async (req, res) => {
+        try {
+          const body = await readBody(req, UPLOAD_LIMIT)
+          const data = await call('/codex-monitor/upload', {
+            name: String(body.name ?? 'image'),
+            data: String(body.data ?? ''),
+          })
+          sendJson(res, 200, { ok: true, data })
+        } catch (error) {
+          sendJson(res, error?.missingPython ? 503 : 400, {
+            ok: false,
+            error: String(error?.message ?? error),
+          })
+        }
+      },
+    }),
+  )
+
+  ctx.effect(() =>
+    ctx.webServer.register({
+      kind: 'exact',
       path: SEND_ROUTE,
       handler: async (req, res) => {
         try {
@@ -287,11 +342,23 @@ export function apply(ctx) {
             sendJson(res, 400, { ok: false, error: 'threadId and message required' })
             return
           }
-          await call('/codex-monitor/send', { threadId: body.threadId, message })
-          sendJson(res, 200, { ok: true, delivered: true })
+          const result = await callRaw('/codex-monitor/send', {
+            threadId: body.threadId,
+            message,
+            // 只有用户在界面上真的选过才带：没选就沿用会话自己的模型。
+            model: body.model ? String(body.model) : null,
+            effort: body.effort ? String(body.effort) : null,
+            images: Array.isArray(body.images) ? body.images : [],
+          })
+          // 原样带回：queued/native/uncertain/attachments 决定底栏那条回执怎么写，
+          // 以前这里只回 {ok,delivered}，界面永远只能显示「已发送」。
+          sendJson(res, 200, { ok: true, ...result })
         } catch (error) {
-          sendJson(res, error?.missingPython ? 503 : 500, {
+          // 409「别的进程占着」是状态不是故障，照 python 的说法回给界面。
+          const busy = error?.payload?.busy === true || error?.status === 409
+          sendJson(res, busy ? 409 : error?.missingPython ? 503 : 500, {
             ok: false,
+            busy,
             error: String(error?.message ?? error),
           })
         }

@@ -123,7 +123,31 @@ globalThis.document = {
   hidden: false,
   head: { appendChild: (el) => headChildren.push(el), removeChild: () => {} },
   querySelector: () => null,
-  createElement: (tag) => ({ tag, setAttribute(k, v) { this[k] = v }, textContent: '', remove() {} }),
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  createElement: (tag) => {
+    // 附件上传要在 canvas 里缩图：只回一个够用的 data URL，尺寸逻辑不在这里验。
+    if (tag === 'canvas') {
+      return {
+        tag, width: 0, height: 0,
+        getContext: () => ({ drawImage() {} }),
+        toDataURL: () => 'data:image/png;base64,AAAA',
+      }
+    }
+    return { tag, setAttribute(k, v) { this[k] = v }, textContent: '', remove() {} }
+  },
+}
+// 上传前读图用到的浏览器 API：Image 一设 src 就当作加载完成。
+globalThis.URL.createObjectURL = () => 'blob:stub'
+globalThis.URL.revokeObjectURL = () => {}
+globalThis.Image = class {
+  set src(value) {
+    this._src = value
+    this.naturalWidth = 32
+    this.naturalHeight = 24
+    if (typeof this.onload === 'function') this.onload()
+  }
+  get src() { return this._src }
 }
 
 const sessions = [
@@ -191,7 +215,26 @@ const statusPayload = {
 }
 // 后台投递失败时，状态里会带 lastDelivery；默认没有这个字段。
 let deliveryOverride = null
+// 会话的投递路径：direct 时模型/图片都能带，queue 时只能送文本（模型由桌面端决定）。
+let dispatchOverride = null
+// 老会话的 model 列可能是空的：那时 composer 仍要给出「选模型」的入口。
+let modelOverride
+// 选择器拉到的模型目录，和 /upload 收下的文件名。
+const modelCatalog = {
+  models: [
+    { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol', description: '默认模型',
+      default: true, defaultEffort: 'medium', efforts: ['low', 'medium', 'high'], images: true },
+    { id: 'gpt-6.2-astra', name: 'GPT-6.2 Astra', description: '更强的推理',
+      default: false, defaultEffort: 'high', efforts: ['low', 'medium', 'high', 'xhigh'], images: true },
+  ],
+  default: 'gpt-6.2-sol',
+}
+let uploadCount = 0
+const uploadedFile = { path: '/Users/someone/.codex-monitor/uploads/9f2-shot.png',
+  name: 'shot.png', bytes: 2048 }
 const calls = []
+// /send 的请求体：附件、模型、档位是不是真的送出去了，只能看这里。
+const sentBodies = []
 // 派活回执要能按用例切换：交给桌面端 / 结果未知 / 排进本地队列。
 let sendReply = null
 // 发送失败时返回 500，用来验「上屏那条换成红色叹号」。
@@ -211,6 +254,18 @@ function requestedThreadId(options) {
 
 globalThis.fetch = async (url, options) => {
   calls.push(String(url))
+  if (String(url).includes('codex-monitor/send') && typeof options?.body === 'string') {
+    try { sentBodies.push(JSON.parse(options.body)) } catch { sentBodies.push(null) }
+  }
+  // 模型目录：选择器第一次打开时拉一次。
+  if (String(url).includes('codex-monitor/models')) {
+    return { ok: true, status: 200, json: async () => ({ ok: true, data: modelCatalog }) }
+  }
+  // 附件：浏览器把缩好的图 POST 上来，服务端落到插件自己的目录再回路径。
+  if (String(url).includes('codex-monitor/upload')) {
+    uploadCount += 1
+    return { ok: true, status: 200, json: async () => ({ ok: true, data: uploadedFile }) }
+  }
   if (sendFail && String(url).includes('codex-monitor/send')) {
     return { ok: false, status: 500, json: async () => ({ ok: false, error: sendFail }) }
   }
@@ -227,6 +282,11 @@ globalThis.fetch = async (url, options) => {
     const asked = requestedThreadId(options)
     if (asked) data.id = asked
     if (deliveryOverride) data.lastDelivery = deliveryOverride
+    if (dispatchOverride) data.dispatch = dispatchOverride
+    if (modelOverride !== undefined) {
+      data.model = modelOverride
+      if (!modelOverride) data.reasoningEffort = null
+    }
   }
   // 返回浅拷贝：详情对象会被 useState 存住，若和 fixture 共用引用，
   // 后面还原 fixture 会把已经交给界面的那份数据也一起改回去。
@@ -346,6 +406,17 @@ let rowParent = null
 let trailingParent = null
 let addButton = null
 let modelChip = null
+// 附件与模型选择：卡片行左边的「+」、藏在它后面的文件输入、选择器条目与档位。
+let attachButton = null
+let attachParentClass = null
+let fileInput = null
+let modelLockedAttr = null
+let modelExpandedAttr = null
+let pickerSeen = false
+let pickerItems = []
+let effortChips = []
+let thumbs = []
+let attachRowSeen = false
 // 改文件卡片、答复操作行、底栏统计与上下文环。
 let fileCards = []
 let fileRows = []
@@ -481,7 +552,26 @@ function walk(node, at) {
   if (cls === 'cxm-card-row') rowParent = node
   if (cls === 'cxm-trailing') trailingParent = node
   if (typeof cls === 'string' && cls.split(/\s+/).includes('cxm-add')) addButton = node
-  if (typeof cls === 'string' && cls.split(/\s+/).includes('cxm-model')) modelChip = node
+  if (typeof cls === 'string' && cls.split(/\s+/).includes('cxm-attach-btn')) {
+    attachButton = node
+    // outerClass 是父节点的类名：附件键要落在卡片那一行控件里。
+    attachParentClass = outerClass
+  }
+  if (node.type === 'input' && cls === 'cxm-file') fileInput = node
+  if (typeof cls === 'string' && cls.split(/\s+/).includes('cxm-model')) {
+    modelChip = node
+    modelLockedAttr = node.props['data-locked'] ?? null
+    modelExpandedAttr = node.props['aria-expanded'] ?? null
+  }
+  if (cls === 'cxm-picker') pickerSeen = true
+  if (typeof cls === 'string' && cls.split(/\s+/).includes('cxm-picker-item')) {
+    pickerItems.push(nodeText(node))
+  }
+  if (typeof cls === 'string' && cls.split(/\s+/).includes('cxm-effort')) {
+    effortChips.push(nodeText(node))
+  }
+  if (typeof cls === 'string' && cls.split(/\s+/).includes('cxm-thumb')) thumbs.push(node)
+  if (cls === 'cxm-attach') attachRowSeen = true
   if (cls === 'cxm-input-wrap') {
     // 输入区那一层：textarea 和盖在上面的占位提示。
     inputWrapChildClasses = (Array.isArray(node.children) ? node.children : [node.children])
@@ -554,6 +644,16 @@ function renderOnce() {
   globalThis.__mdImgs = []
   cardChildClasses = []
   inputWrapChildClasses = []
+  attachButton = null
+  attachParentClass = null
+  fileInput = null
+  modelLockedAttr = null
+  modelExpandedAttr = null
+  pickerSeen = false
+  pickerItems = []
+  effortChips = []
+  thumbs = []
+  attachRowSeen = false
   textareaNode = null
   placeholderTexts = []
   echoMsgs = []
@@ -606,6 +706,151 @@ await settle()
 const failedShown = texts.some((x) => String(x).includes('这条没发出去'))
 const failedHasReason = texts.some((x) => String(x).includes('thread not found'))
 deliveryOverride = null
+
+// ── composer: 附件与模型选择 ──────────────────────────────────────────────────
+// 这两件事都要走真实的异步链路（缩图上传 → 开选择器 → 拉目录 → 选 → 发），所以
+// 先把流程跑完、把观测量收好，再回到干净挂载，让下面依赖「空输入框」的检查
+// 读到原始界面。
+async function cleanRemount() {
+  hookSlots.clear()
+  renderOnce()
+  await settle()
+  await settle()
+}
+
+function bodyOfLastSend() {
+  return sentBodies.length > 0 ? sentBodies[sentBodies.length - 1] : null
+}
+
+// 点「+」→ 选一张图 → 等缩图上传 → 只带图发送。图片必须真的跟着消息走。
+async function runAttachFlow() {
+  await cleanRemount()
+  const input = fileInput
+  if (!input || typeof input.props?.onChange !== 'function') return null
+  const uploadsBefore = uploadCount
+  input.props.onChange({
+    target: { files: [{ name: 'shot.png', type: 'image/png' }], value: '' },
+  })
+  await settle()
+  await settle()
+  await settle()
+  const uploaded = {
+    uploads: uploadCount - uploadsBefore,
+    thumbs: thumbs.length,
+    row: attachRowSeen,
+    // 缩略图先用本地 data URL 画出来，不等服务端把图读回来。
+    thumbSrc: thumbs[0]?.children?.[0]?.props?.src ?? null,
+  }
+  // 只有图、没有字：正文换成一句默认请求，不能发一条空消息。
+  // 这里走「交给桌面端」那条路（native=true）：图片只能给路径，模型也不生效，
+  // 回执要把这两件事都说清楚。
+  sendReply = { native: true, queued: true, modelApplied: false }
+  try {
+    press({})
+    await settle()
+    await settle()
+    await settle()
+  } finally {
+    sendReply = null
+  }
+  return { ...uploaded, body: bodyOfLastSend(), note: noteText }
+}
+
+// 点模型键 → 目录弹出来 → 选 Astra → 选「很高」→ 发送。模型和档位要跟着请求走。
+async function runModelFlow() {
+  await cleanRemount()
+  const open = clickables.find((b) => b.cls.split(/\s+/).includes('cxm-model'))
+  if (!open) return null
+  const baseLabel = modelChip ? nodeText(modelChip) : null
+  open.onClick()
+  await settle()
+  await settle()
+  const opened = pickerSeen
+  const items = pickerItems.slice()
+  const chips = effortChips.slice()
+  const pick = clickables.find(
+    (b) => b.cls.includes('cxm-picker-item') && nodeText(b.node).includes('Astra'),
+  )
+  if (!pick) return { baseLabel, opened, items, chips, body: null, label: null }
+  pick.onClick()
+  renderOnce()
+  // 换模型不能顺手把档位降回默认值：会话本来就是「中」，Astra 也支持「中」。
+  const keptLabel = modelChip ? nodeText(modelChip) : null
+  const chip = clickables.find(
+    (b) => b.cls.includes('cxm-effort') && nodeText(b.node) === '很高',
+  )
+  chip?.onClick?.()
+  renderOnce()
+  const label = modelChip ? nodeText(modelChip) : null
+  if (textareaOnChange) textareaOnChange({ target: { value: '换个模型再试' } })
+  renderOnce()
+  sendReply = { native: true, queued: true, messageId: 'm2' }
+  try {
+    press({})
+    await settle()
+    await settle()
+    await settle()
+  } finally {
+    sendReply = null
+  }
+  return { baseLabel, keptLabel, opened, items, chips, label, body: bodyOfLastSend(), note: noteText }
+}
+
+// 会话开在桌面端里时（dispatch=queue），模型只能由它决定：键还是那个键，但点了
+// 只会在底栏说明原因，不弹选择器。
+async function runLockedModelFlow() {
+  dispatchOverride = 'queue'
+  try {
+    await cleanRemount()
+    const open = clickables.find((b) => b.cls.split(/\s+/).includes('cxm-model'))
+    if (!open) return null
+    const locked = modelLockedAttr
+    open.onClick()
+    await settle()
+    return { locked, opened: pickerSeen, note: noteText, expanded: modelExpandedAttr }
+  } finally {
+    dispatchOverride = null
+  }
+}
+
+// 会话没记模型时，键要变成「选模型」，点了照样能选——不能因为不知道当前模型
+// 就让这些会话永远换不了模型。
+async function runUnknownModelFlow() {
+  modelOverride = null
+  try {
+    await cleanRemount()
+    const chip = modelChip
+    const label = chip ? nodeText(chip) : null
+    const open = clickables.find((b) => b.cls.split(/\s+/).includes('cxm-model'))
+    open?.onClick?.()
+    await settle()
+    await settle()
+    return { present: chip !== null, label, opened: pickerSeen, items: pickerItems.slice() }
+  } finally {
+    modelOverride = undefined
+  }
+}
+
+const attachFlow = await runAttachFlow()
+const modelFlow = await runModelFlow()
+const lockedFlow = await runLockedModelFlow()
+const unknownModelFlow = await runUnknownModelFlow()
+// 回到干净挂载：下面几条检查断言的是「什么都没传、什么都没选」的初始界面。
+await cleanRemount()
+const baseAttach = {
+  present: attachButton !== null,
+  parent: attachParentClass,
+  label: attachButton?.props?.['aria-label'] ?? '',
+  disabled: attachButton?.props?.disabled === true,
+  file: fileInput?.props ?? null,
+}
+const baseModel = {
+  type: modelChip?.type ?? null,
+  label: modelChip ? nodeText(modelChip) : null,
+  locked: modelLockedAttr,
+  expanded: modelExpandedAttr,
+}
+
 const checks = [
   ['styles injected into document.head (badge survives unmount)',
     headChildren.some((el) => el['data-plugin-css'] === 'codex-monitor' && el.textContent.includes('.cxm-page'))],
@@ -717,24 +962,68 @@ const checks = [
       && placeholderTexts.length === 1
       && placeholderTexts[0] === '给这个 Codex 会话发消息…'
   })()],
-  // DSH 的输入卡片底部左边有个附件「+」，但插件没有上传通道（codex queue 只带文本）。
-  // 画一个点不动的按钮比没有更糟：用户会一直去点它。
-  ['the composer has no dead attachment control', addButton === null],
-  ['the composer row shows the session model', (() => {
-    if (!modelChip) return false
-    const label = nodeText(modelChip)
-    // DSH 的选择器写的是「模型 / 推理档位」，不是只有模型名。
-    return label === 'm / medium'
+  // DSH 输入卡片左下角那个附件「+」是真能用的：点了选图、缩图上传、随消息带走。
+  ['the composer has a working attachment button', baseAttach.present
+    && baseAttach.disabled === false
+    && baseAttach.label === '添加图片'
+    && baseAttach.parent === 'cxm-card-row'],
+  // 按钮背后必须是个真的文件选择器，只收图片、可以一次选多张。
+  ['the attachment button drives a hidden image picker', (() => {
+    const props = baseAttach.file
+    return Boolean(props)
+      && props.type === 'file'
+      && props.accept === 'image/*'
+      && props.multiple === true
+      && classes.includes('cxm-file')
   })()],
-  // 模型这里不能改（切换要走 Codex），所以它必须是纯文字标签：
-  // 一旦渲染成按钮/下拉，或者画上 DSH 那个下拉箭头，就又是个假控件。
-  ['the model chip is a read-only label, not a control', (() => {
-    if (!modelChip || modelChip.type !== 'span') return false
-    const style = headChildren.find((el) => el['data-plugin-css'] === 'codex-monitor')
-    const css = style ? String(style.textContent) : ''
-    return !/\.cxm-model\{[^}]*background-image/.test(css)
-      && !/\.cxm-model\{[^}]*cursor:\s*pointer/.test(css)
+  // 选完图：先传到插件目录，再在输入卡片里画缩略图。
+  ['choosing an image uploads it and shows a thumbnail', attachFlow !== null
+    && attachFlow.uploads === 1
+    && attachFlow.thumbs === 1
+    && attachFlow.row === true
+    && String(attachFlow.thumbSrc ?? '').startsWith('data:image/')],
+  // 图片路径必须跟着这次发送一起走，否则 Codex 那边收不到图。
+  ['the uploaded image travels with the message', (() => {
+    const body = attachFlow?.body
+    return Boolean(body)
+      && Array.isArray(body.images)
+      && body.images.length === 1
+      && body.images[0] === uploadedFile.path
   })()],
+  // 只发图不打字也得有一条正文，不能发空消息。
+  ['an image-only message still carries text', attachFlow?.body?.message === '请看这些图。'],
+  // 排队那条路上图片只能给路径，模型也不生效：回执要如实说清楚。
+  ['a handed-over image is described as a local path',
+    String(attachFlow?.note ?? '').includes('本机路径')],
+  ['a model the desktop ignored is not claimed as applied',
+    String(attachFlow?.note ?? '').includes('没有生效')],
+  // 模型键显示「模型 / 推理档位」，和 DSH 的选择器一致。
+  ['the composer row shows the session model', baseModel.label === 'm / 中'],
+  // 它得是个真控件：按钮、带 aria-expanded，且没被锁。
+  ['the model chip is a real control, not a label',
+    baseModel.type === 'button' && baseModel.expanded === 'false' && baseModel.locked === 'false'],
+  // 点开要有目录和档位可选：目录来自 /models，档位跟着当前模型走。
+  ['opening the model chip lists models and effort levels', modelFlow?.opened === true
+    && modelFlow.items.some((x) => x.includes('GPT-6.2 Sol'))
+    && modelFlow.items.some((x) => x.includes('GPT-6.2 Astra'))
+    && modelFlow.chips.join() === '低,中,高'],
+  // 换模型时不能把会话原本的档位悄悄改掉：Astra 支持「中」，就该留着。
+  ['switching models keeps the effort the session already had',
+    modelFlow?.keptLabel === 'GPT-6.2 Astra / 中'],
+  // 选完的模型和档位要跟着这一轮请求走，Codex 才会真的换模型。
+  ['the chosen model and effort are sent with the turn',
+    modelFlow?.body?.model === 'gpt-6.2-astra' && modelFlow?.body?.effort === 'xhigh'],
+  ['the composer shows the chosen model and effort',
+    modelFlow?.label === 'GPT-6.2 Astra / 很高'],
+  // 不知道会话当前的模型时，键显示「选模型」而不是消失。
+  ['a session with no recorded model still offers the picker',
+    unknownModelFlow?.present === true && unknownModelFlow?.label === '选模型'
+      && unknownModelFlow?.opened === true && (unknownModelFlow?.items?.length ?? 0) > 0],
+  // 会话被桌面端占着时：键还在，但只读，点一下要在底栏说清为什么。
+  ['a locked session explains why the model cannot change',
+    lockedFlow?.locked === 'true'
+    && lockedFlow.opened === false
+    && String(lockedFlow.note ?? '').includes('模型由它决定')],
   // 输入区必须铺满卡片：不写 width 的 textarea 按 cols=20 排（185px），
   // 中文每行十来个字就折行，自动长高也会算错。
   ['the textarea fills the composer card', (() => {

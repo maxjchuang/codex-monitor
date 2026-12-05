@@ -22,8 +22,9 @@ It can also send work into any existing session, or start a new one.
 - **The full conversation**, rendered the way DSH renders its own: Markdown with tables and code,
   a collapsible “用时” (thinking time) block, the changed-files card with per-file counts, the model
   and reasoning effort, and a status bar with turns, steps, tokens, cache hits and context use.
-- **A working composer.** Type and press Enter. Options Codex offered are listed as buttons that
-  *fill the box* — they never send on their own.
+- **A working composer.** Type and press Enter. Attach screenshots with `+`, and pick the model and
+  reasoning effort from a menu built from Codex's own `model/list`. Options Codex offered are listed
+  as buttons that *fill the box* — they never send on their own.
 - **It fits on a phone.** Below 768px the session list becomes a drawer and the composer stays put.
 
 ## Two front ends, one implementation
@@ -91,6 +92,30 @@ edits under `plugin/` are live after a reload. `sync-plugin.sh` mirrors `codex_c
   through. Nothing is fire-and-forget: a failed send leaves your text in the box.
 - Receipts are shown **in the status bar only**, never as fake bubbles in the transcript.
 
+### Attachments and the model picker
+
+Both controls are real, but what they can do depends on who holds the session — the same split as
+the table below:
+
+| | held by the desktop app | held by nobody (the plugin dispatches) |
+|---|---|---|
+| images | the message carries a file list with **absolute paths**, and Codex opens each one with its own `view_image` | sent as native `localImage` inputs, the same thing Codex's own composer sends when you drop a file in |
+| model / effort | the chip is disabled and says why: the app owns the thread's model, and `codex queue` has no override flag | sent as `model` / `effort` on `turn/start`; Codex persists them to the session, so its own window shows the new model too |
+| text | always | always |
+
+The model list is not hard-coded. It comes from the app-server's `model/list`, so a model Codex
+ships tomorrow is in the menu tomorrow, with that model's own effort levels — `GPT-6.2 Sol` offers
+`低 中 高`, `GPT-6.2 Astra` adds `很高`. Picking a model keeps the current effort when that model
+supports it and falls back to the model's default otherwise.
+
+Images are uploaded to `~/.codex-monitor/uploads/` first (png / jpeg / webp / gif, 8MB, downscaled
+to 1568px on the long edge in the browser before upload). A message with only images sends
+`请看这些图。` as its text. When the desktop app is the one holding the thread, the receipt says the
+image went over as a path; when a model the app ignores was chosen, the receipt says it did not take
+effect — the status bar never claims a model was applied when it was not.
+
+![The composer with the model menu open](docs/panel-composer.png)
+
 ### How a message actually reaches Codex
 
 Whoever holds the session decides the route — this is the part that used to be wrong:
@@ -145,6 +170,8 @@ python3 codex_ctl.py status --thread ID         # what one session is stuck on
 python3 codex_ctl.py watch                      # follow along, print only changes
 python3 codex_ctl.py watch --once               # single snapshot
 python3 codex_ctl.py send --thread ID --message "keep going" --wait 120
+python3 codex_ctl.py send --thread ID --message "why is this failing?" \
+  --image ~/Desktop/shot.png --model gpt-6.2-astra --effort high
 python3 codex_ctl.py new --cwd ~/proj --message "run the tests" --wait 300
 python3 codex_ctl.py serve                      # long-lived JSON server used by the plugin
 ```
@@ -199,10 +226,10 @@ this path: they go through `codex queue`.
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests -v      # 157 tests, no Codex needed
-cd plugin && node verify-ui.mjs               # 76 render/structure checks
+python3 -m unittest discover -s tests -v      # 179 tests, no Codex needed
+cd plugin && node verify-ui.mjs               # 90 render/structure checks
 cd plugin && node verify-markdown.mjs         # 21 Markdown checks
-cd plugin && node verify-host.mjs             # 7 host-route checks (needs real Codex data)
+cd plugin && node verify-host.mjs             # 13 host-route checks (needs real Codex data)
 cd plugin && node preview.mjs /tmp/panel.png  # render the page from a fixture payload
 ```
 
@@ -249,10 +276,11 @@ tests/                # the Python suite
 - `send` **appends a turn**; it does not interrupt a running one.
 - Status reflects the local Codex store; sessions driven from another machine will not appear.
 - macOS only: writer-lock detection uses `lsof` and `ps` against `ChatGPT.app`/`Codex.app`.
+- While the desktop app holds a session, `codex queue` carries text only: the image arrives as a
+  path for Codex to open, and the model cannot be changed from here. The picker disables itself and
+  says so rather than sending a choice that would be silently dropped.
 - A few deliberate deviations from DSH's own chat rows: the action row has a copy button but no
-  usage pill or branch icon, the composer has no attachment `+` (`codex queue` carries text only, and
-  a button that cannot work is worse than no button), the model chip is a read-only label rather
-  than a selector, and paths are shown relative to the session's working directory.
+  usage pill or branch icon, and paths are shown relative to the session's working directory.
 
 ## Using it as a DSH skill
 

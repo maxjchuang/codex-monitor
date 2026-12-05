@@ -486,14 +486,26 @@ body{margin:0;background:var(--dsw-alias-bg-base)}
         <button class="cxm-opt" disabled>保留测试记录</button>
       </div>
         <div class="cxm-card">
+        ${variant === 'attach' ? `<div class="cxm-attach"><div class="cxm-thumb"><img src="${SHOT}" alt="shot.png" title="shot.png"><button class="cxm-thumb-x" aria-label="移除这张图">×</button></div></div>` : ''}
         <div class="cxm-input-wrap">
-        <textarea class="cxm-textarea" rows="1" aria-label="给这个 Codex 会话发消息…"></textarea>
-        <div class="cxm-placeholder" aria-hidden="true">给这个 Codex 会话发消息…</div>
+        <textarea class="cxm-textarea" rows="1" aria-label="给这个 Codex 会话发消息…">${variant === 'attach' ? '这两张图里的图标不对，帮我改成小叉。' : ''}</textarea>
+        ${variant === 'attach' ? '' : '<div class="cxm-placeholder" aria-hidden="true">给这个 Codex 会话发消息…</div>'}
         </div>
         <div class="cxm-card-row">
+          <button class="cxm-attach-btn" aria-label="添加图片" title="添加图片"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
           <div class="cxm-trailing">
-            <span class="cxm-model" title="gpt-5-codex / medium">gpt-5-codex / medium</span>
-          <button class="cxm-send" disabled aria-label="发送消息" title="发送消息"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8.3125 0.980183C8.66767 1.0531 8.97902 1.20418 9.2627 1.43233C9.48724 1.61297 9.73029 1.85793 9.97949 2.10714L14.707 6.83468L13.293 8.24874L9 3.95577V15.0417H7V3.95577L2.70703 8.24874L1.29297 6.83468L6.02051 2.10714C6.26971 1.85793 6.51277 1.61297 6.7373 1.43233C6.97662 1.23986 7.28445 1.04402 7.6875 0.980183C7.8973 0.947006 8.1031 0.95516 8.3125 0.980183Z" fill="currentColor"/></svg></button>
+            <div class="cxm-model-wrap">
+            <button class="cxm-model" aria-haspopup="menu" aria-expanded="${variant === 'picker' ? 'true' : 'false'}" title="模型与推理档位"><span class="cxm-model-label">GPT-6.2 Sol / 中</span><svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            ${variant === 'picker' ? `<div class="cxm-picker" role="menu">
+              <div class="cxm-picker-head">模型</div>
+              <button class="cxm-picker-item" data-active="true"><span class="cxm-picker-name">GPT-6.2 Sol</span><span class="cxm-picker-desc">默认模型，均衡</span></button>
+              <button class="cxm-picker-item"><span class="cxm-picker-name">GPT-6.2 Astra</span><span class="cxm-picker-desc">推理更强，慢一些</span></button>
+              <button class="cxm-picker-item"><span class="cxm-picker-name">GPT-6.1 Terra</span><span class="cxm-picker-desc">上一代主力</span></button>
+              <div class="cxm-picker-head">推理档位</div>
+              <div class="cxm-efforts"><button class="cxm-effort">低</button><button class="cxm-effort" data-active="true">中</button><button class="cxm-effort">高</button><button class="cxm-effort">很高</button></div>
+            </div>` : ''}
+            </div>
+          <button class="cxm-send" ${variant === 'attach' ? '' : 'disabled'} aria-label="发送" title="发送"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8.3125 0.980183C8.66767 1.0531 8.97902 1.20418 9.2627 1.43233C9.48724 1.61297 9.73029 1.85793 9.97949 2.10714L14.707 6.83468L13.293 8.24874L9 3.95577V15.0417H7V3.95577L2.70703 8.24874L1.29297 6.83468L6.02051 2.10714C6.26971 1.85793 6.51277 1.61297 6.7373 1.43233C6.97662 1.23986 7.28445 1.04402 7.6875 0.980183C7.8973 0.947006 8.1031 0.95516 8.3125 0.980183Z" fill="currentColor"/></svg></button>
           </div>
         </div>
       </div>
