@@ -959,11 +959,19 @@ button.cxm-files-head:focus-visible{outline:none;
 /* 已上屏但还没等到回应的那条消息旁边的转圈，和发送键共用一套动画。 */
 .cxm-echo-spin{animation:.8s linear infinite cxm-send-spin}
 @media (prefers-reduced-motion:reduce){.cxm-echo-spin{animation-duration:2.4s}}
-/* 吸在滚动区顶部：滚动时它留在原地，不会看起来像一条消息内容。 */
-.cxm-more{position:sticky;top:0;z-index:1;display:flex;justify-content:center;
+/* 吸在滚动区顶部：滚动时它留在原地，不会看起来像一条消息内容。
+   上留白由它自己出（22px = 滚动区原本的 16px + 它自己的 6px），滚动区在有它的时候
+   顶边不再留 padding——否则吸顶条会吸在 padding 下面，上面空出 16px 的缝，滚过去的
+   消息就从缝里露出半行，手机上看着像个洞。底色用实色，消息不会从条子底下透出来。
+   top:-1px 是补一刀：滚动区的裁切边不一定落在物理像素上（2.79 倍屏上 48px 落在
+   133.92 个物理像素），条子的底色只盖住边界那一行的一小截，滚过去的字会从边界那行
+   透出一条灰线。往上提 1px 让底色整行盖住，多出来的 1px 被滚动区裁掉，看不出区别。 */
+.cxm-more{position:sticky;top:-1px;z-index:1;display:flex;justify-content:center;
   overflow-anchor:none;
-  padding:6px 0 10px;flex:none;
-  background:linear-gradient(var(--dsw-alias-bg-base) 70%,transparent)}
+  padding:22px 0 10px;flex:none;
+  background:var(--dsw-alias-bg-base)}
+/* 有吸顶条时，滚动区顶部那 16px 由条子自己撑；没有它时还是滚动区自己留。 */
+.cxm-transcript[data-more='true']{padding-top:0}
 /* 加载更早的消息：DSH ChatView 的 .older button —— 居中、小圆角、浅底、次要色。
    它不是一条消息，所以有底色把自己从正文里分出来。 */
 .cxm-more-btn{display:grid;line-height:18px;white-space:nowrap;border:0;
@@ -1088,22 +1096,23 @@ button.cxm-files-head:focus-visible{outline:none;
    占住：负 margin 吃掉宿主的 48px，高度再补回来，内容整体上移。
    条件用宿主自己的 data 属性（data-sidebar-drawer 只在抽屉态出现），不按视口宽度
    猜：宿主改断点我们跟着变，属性没了就退回宿主让位的布局。
-   再套一层 html:not([data-platform])：桌面版 html 上带 data-platform，
-   --dsh-frame-top-clearance 被设成 48px（窗口 chrome 的高度），宿主的 padding 算下来
-   是 0——那 48px 已经由窗口自己让出来了，再上提就钻到标题栏底下。只有普通 Web 文档
-   （手机、窄浏览器窗口）没有这个标记，带子才是真的 48px。
+   再跳过「窗口自己已经把带子让出来」的两种桌面外壳：macOS 的 html[data-platform='darwin']
+   和 Windows 的 html[data-windows-titlebar] 都会把 --dsh-frame-top-clearance 设成窗口
+   chrome 的高度，宿主的 padding 算下来是 0——那 48px 已经由窗口让出来了，再上提就钻到
+   标题栏底下。手机 App 上是 html[data-platform='android']（同样没有那个变量）、普通 Web
+   文档则什么标记都没有，这两种带子都是真的 48px，照提不误。
    左内边距 52px 留给宿主那个浮动按钮（left:12px + 28px 宽 + 12px 间距），
    我们的列表开关紧跟其后，看起来是同一组按钮。 */
-html:not([data-platform]) [data-sidebar-drawer] [data-global-panel] .cxm-page{
+html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-drawer] [data-global-panel] .cxm-page{
   margin-top:-48px;height:calc(100% + 48px)}
-html:not([data-platform]) [data-sidebar-drawer] [data-global-panel] .cxm-page .cxm-chat-head{
+html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-drawer] [data-global-panel] .cxm-page .cxm-chat-head{
   height:48px;padding:0 14px 0 52px;gap:8px}
-html:not([data-platform]) [data-sidebar-drawer] [data-global-panel] .cxm-page .cxm-chat-head > .cxm-list-toggle{
+html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-drawer] [data-global-panel] .cxm-page .cxm-chat-head > .cxm-list-toggle{
   margin-top:0}
-html:not([data-platform]) [data-sidebar-drawer] [data-global-panel] .cxm-page .cxm-chat-top{
+html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-drawer] [data-global-panel] .cxm-page .cxm-chat-top{
   height:48px;padding:0 14px 0 52px}
 /* 列表抽屉浮在页面之上，提到顶上以后列表头也落进带子里，收紧一点和标题行齐平。 */
-html:not([data-platform]) [data-sidebar-drawer] [data-global-panel] .cxm-page .cxm-list-head{
+html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-drawer] [data-global-panel] .cxm-page .cxm-list-head{
   padding-top:12px}
 
 /* 触屏上 DSH 只做一件事：把输入框字号提到 16px，避免 iOS 聚焦时页面被放大。
@@ -3141,7 +3150,12 @@ html:not([data-platform]) [data-sidebar-drawer] [data-global-panel] .cxm-page .c
         ),
         h(
           'div',
-          { className: 'cxm-transcript', ref: scroller, onScroll },
+          {
+            className: 'cxm-transcript',
+            ref: scroller,
+            onScroll,
+            'data-more': hasMore || loadingMore ? 'true' : 'false',
+          },
           hasMore || loadingMore
             ? h(
                 'div',

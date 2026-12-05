@@ -165,7 +165,13 @@ The shell insets every plugin page 48px from the top on phones, leaving that ban
 sidebar button — on a page with its own header that reads as an empty stripe. So in drawer mode the
 page takes the band back: the title row moves up into it, the 52px left inset keeps clear of the
 shell's button, and the host's `data-sidebar-drawer` / `data-global-panel` attributes decide when
-that applies (no breakpoint of our own, and nothing happens on the desktop layout).
+that applies (no breakpoint of our own). The two desktop shells that reserve that band themselves —
+macOS (`data-platform="darwin"`) and the Windows title bar — are excluded, so the desktop layout is
+untouched.
+
+The "load earlier" control sticks to the top of the transcript. It owns the 22px of padding above
+itself, so the transcript drops its own top padding while the control is there and the bar stays
+flush against the header instead of leaving a 16px stripe where scrolled messages peek through.
 
 <img src="docs/panel-mobile.png" alt="The Codex monitor page at phone width" width="320">
 
@@ -234,7 +240,7 @@ this path: they go through `codex queue`.
 
 ```bash
 python3 -m unittest discover -s tests -v      # 179 tests, no Codex needed
-cd plugin && node verify-ui.mjs               # 93 render/structure checks
+cd plugin && node verify-ui.mjs               # 95 render/structure checks
 cd plugin && node verify-markdown.mjs         # 21 Markdown checks
 cd plugin && node verify-host.mjs             # 13 host-route checks (needs real Codex data)
 cd plugin && node preview.mjs /tmp/panel.png  # render the page from a fixture payload

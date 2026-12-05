@@ -399,6 +399,7 @@ const classes = []
 const clickables = []
 let listOpenAttr = null
 let drawerAttr = null
+let moreAttr = null
 let dockParent = null
 // 卡片里的按钮行现在是 DSH 的 .uV2eYG_row（左边「+」，右边模型 + 发送键），
 // dock 不再包着发送键。
@@ -514,6 +515,9 @@ function walk(node, at) {
   }
   if (typeof cls === 'string' && cls.includes('cxm-page')) {
     drawerAttr = node.props['data-drawer']
+  }
+  if (typeof cls === 'string' && cls.includes('cxm-transcript')) {
+    moreAttr = node.props['data-more']
   }
   if (typeof cls === 'string' && cls.split(/\s+/).includes('cxm-row')
       && node.props?.['data-selected'] === 'true') {
@@ -660,6 +664,7 @@ function renderOnce() {
   echoMarks = []
   listOpenAttr = null
   drawerAttr = null
+  moreAttr = null
   path = ''
   const page = regs.find((r) => r.o.name === 'main')
   walk(React.createElement(page.c), '')
@@ -1036,7 +1041,7 @@ const checks = [
   ['the page claims the shell top band in drawer mode', (() => {
     const style = headChildren.find((el) => el['data-plugin-css'] === 'codex-monitor')
     const css = style ? String(style.textContent) : ''
-    const rule = css.match(/html:not\(\[data-platform\]\)[^{]*\[data-sidebar-drawer\][^{]*\.cxm-page\{([^}]*)\}/)
+    const rule = css.match(/html:not\(\[data-platform='darwin'\]\):not\(\[data-windows-titlebar\]\)[^{]*\[data-sidebar-drawer\][^{]*\.cxm-page\{([^}]*)\}/)
     if (!rule) return false
     return /margin-top:\s*-48px/.test(rule[1]) && /height:\s*calc\(100%\s*\+\s*48px\)/.test(rule[1])
   })()],
@@ -1045,19 +1050,37 @@ const checks = [
   ['the header clears the floating sidebar button', (() => {
     const style = headChildren.find((el) => el['data-plugin-css'] === 'codex-monitor')
     const css = style ? String(style.textContent) : ''
-    const rule = css.match(/html:not\(\[data-platform\]\)[^{]*\[data-sidebar-drawer\][^{]*\.cxm-chat-head\{([^}]*)\}/)
+    const rule = css.match(/html:not\(\[data-platform='darwin'\]\):not\(\[data-windows-titlebar\]\)[^{]*\[data-sidebar-drawer\][^{]*\.cxm-chat-head\{([^}]*)\}/)
     if (!rule) return false
     const body = rule[1].replace(/\s+/g, ' ')
     return /height:\s*48px/.test(body) && /padding:\s*0 14px 0 52px/.test(body)
   })()],
-  // 桌面版 html 带 data-platform，宿主的 48px 让位算下来是 0，没有带子可占；
-  // 上提就会钻到窗口标题栏底下。所以每条占带子的规则都必须带上这层判断。
-  ['band rules only apply in the plain web shell', (() => {
+  // 桌面版 html 带 data-platform=darwin / data-windows-titlebar，宿主的 48px 让位算
+  // 下来是 0，没有带子可占；上提就会钻到窗口标题栏底下。所以每条占带子的规则都必须
+  // 把这两种外壳排除掉——手机 App（data-platform=android）和普通 Web 文档照常占带子。
+  ['band rules skip the two desktop shells', (() => {
     const style = headChildren.find((el) => el['data-plugin-css'] === 'codex-monitor')
     const css = style ? String(style.textContent) : ''
     const selectors = css.match(/[^{}]*\[data-sidebar-drawer\][^{]*\{/g) ?? []
-    return selectors.length >= 4 && selectors.every((sel) => sel.includes('html:not([data-platform])'))
+    return selectors.length >= 4 && selectors.every((sel) =>
+      sel.includes("html:not([data-platform='darwin']):not([data-windows-titlebar])"))
   })()],
+  // 手机上滚过去的消息会从「加载更早的消息」条子上方那条 16px 的缝里露出半行，
+  // 看起来像页面破了个洞。条子自己出这段上留白，吸在滚动区真正的顶边上，底色用实色。
+  ['load-earlier bar covers the top of the scroll area', (() => {
+    const style = headChildren.find((el) => el['data-plugin-css'] === 'codex-monitor')
+    const css = style ? String(style.textContent) : ''
+    const bar = css.match(/\.cxm-more\{([^}]*)\}/)
+    const flush = css.match(/\.cxm-transcript\[data-more='true'\]\{([^}]*)\}/)
+    if (!bar || !flush) return false
+    const body = bar[1].replace(/\s+/g, ' ')
+    return /position:\s*sticky/.test(body) && /top:\s*-1px/.test(body)
+      && /padding:\s*22px 0 10px/.test(body)
+      && /background:\s*var\(--dsw-alias-bg-base\)/.test(body)
+      && /padding-top:\s*0/.test(flush[1])
+  })()],
+  // 有没有这条吸顶条是渲染时才知道的，用 data-more 告诉 CSS，别指望 :has()。
+  ['transcript announces the load-earlier bar', moreAttr === 'true'],
   // 改文件不是一条命令，而是一张卡片：标题「已编辑 N 个文件」+ 汇总增删 +
   // 逐文件增删。后端已经把一轮里的多次 fileChange 合并好了。
   ['a turn with file changes renders an edited-files card', (() => {
