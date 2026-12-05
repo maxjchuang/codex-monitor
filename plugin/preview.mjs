@@ -434,8 +434,7 @@ ${drawer === 'true' ? '<div data-sidebar-drawer="true"><div data-global-panel=""
         <button class="cxm-icon-btn" aria-label="刷新" title="刷新"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false"><path d="M14 8a6 6 0 0 1-10.2 4.3L2 10.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 14v-3.5h3.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 8a6 6 0 0 1 10.2-4.3L14 5.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 2v3.5h-3.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </div>
     </div>
-    <div class="cxm-transcript" data-more="true">
-      <div class="cxm-more"><button class="cxm-more-btn">加载更早的消息</button></div>
+    <div class="cxm-transcript">
       <div class="cxm-flow">
         <div class="cxm-msg" data-role="user">
           <div class="cxm-shots"><img class="cxm-shot" src="${SHOT}" alt="用户附的图 1"></div>

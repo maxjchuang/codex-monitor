@@ -87,8 +87,6 @@ window.__ModuleLoader__.load({
       'chat.agent': 'Codex',
       'chat.askingYou': 'Codex 在等你回答',
       'chat.transcriptTruncated': '只显示最近 {n} 条。',
-      'chat.loadMore': '加载更早的消息',
-      'chat.loadingMore': '正在加载更早的消息…',
       'chat.actionRun': '共 {n} 步',
       'work.elapsed': '用时 {time}',
       'work.elapsedShort': '用时 {n} 秒',
@@ -210,8 +208,6 @@ window.__ModuleLoader__.load({
       'chat.agent': 'Codex',
       'chat.askingYou': 'Codex is waiting for your answer',
       'chat.transcriptTruncated': 'Showing the latest {n} entries only.',
-      'chat.loadMore': 'Load earlier messages',
-      'chat.loadingMore': 'Loading earlier messages…',
       'chat.actionRun': '{n} steps',
       'work.elapsed': 'Took {time}',
       'work.elapsedShort': 'Took {n}s',
@@ -556,7 +552,10 @@ window.__ModuleLoader__.load({
    显式指定。全局开 smooth 会让「切会话时贴到底部」这个赋值也变成动画，
    看起来就是打开会话先滚一遍。 */
 .cxm-transcript{flex:1;min-height:0;overflow:auto;box-sizing:border-box;
-  padding:16px 24px 8px;display:flex;flex-direction:column}
+  padding:16px 24px 8px;display:flex;flex-direction:column;
+  /* 顶到边上再往下拉时，别让浏览器把它当成「下拉刷新整页」——那一下的
+     手势我们自己用来取更早的一页。 */
+  overscroll-behavior:contain}
 .cxm-flow{width:100%;max-width:min(100%,920px);margin:0 auto;display:flex;
   flex-direction:column;gap:12px;min-width:0}
 
@@ -1067,30 +1066,8 @@ button.cxm-files-head:focus-visible{outline:none;
 /* 已上屏但还没等到回应的那条消息旁边的转圈，和发送键共用一套动画。 */
 .cxm-echo-spin{animation:.8s linear infinite cxm-send-spin}
 @media (prefers-reduced-motion:reduce){.cxm-echo-spin{animation-duration:2.4s}}
-/* 吸在滚动区顶部：滚动时它留在原地，不会看起来像一条消息内容。
-   上留白由它自己出（22px = 滚动区原本的 16px + 它自己的 6px），滚动区在有它的时候
-   顶边不再留 padding——否则吸顶条会吸在 padding 下面，上面空出 16px 的缝，滚过去的
-   消息就从缝里露出半行，手机上看着像个洞。底色用实色，消息不会从条子底下透出来。
-   top:-1px 是补一刀：滚动区的裁切边不一定落在物理像素上（2.79 倍屏上 48px 落在
-   133.92 个物理像素），条子的底色只盖住边界那一行的一小截，滚过去的字会从边界那行
-   透出一条灰线。往上提 1px 让底色整行盖住，多出来的 1px 被滚动区裁掉，看不出区别。 */
-.cxm-more{position:sticky;top:-1px;z-index:1;display:flex;justify-content:center;
-  overflow-anchor:none;
-  padding:22px 0 10px;flex:none;
-  background:var(--dsw-alias-bg-base)}
-/* 有吸顶条时，滚动区顶部那 16px 由条子自己撑；没有它时还是滚动区自己留。 */
-.cxm-transcript[data-more='true']{padding-top:0}
-/* 加载更早的消息：DSH ChatView 的 .older button —— 居中、小圆角、浅底、次要色。
-   它不是一条消息，所以有底色把自己从正文里分出来。 */
-.cxm-more-btn{display:grid;line-height:18px;white-space:nowrap;border:0;
-  border-radius:var(--dsw-radius-sm);padding:4px 12px;cursor:pointer;
-  font-family:inherit;font-size:12px;
-  color:var(--dsw-alias-label-secondary);
-  background:var(--dsw-alias-interactive-bg-hover-solid)}
-@media (hover:hover){.cxm-more-btn:hover{color:var(--dsw-alias-label-primary)}}
-.cxm-more-btn:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);
-  outline-offset:2px}
-.cxm-more-btn:disabled{cursor:default;opacity:.6}
+/* 滚到顶就自动取上一页，界面上没有「加载更早的消息」这个按钮了，取的时候也
+   什么都不显示：本地服务通常一两百毫秒就回来了，为它闪一个圈反而像页面在抖。 */
 .cxm-note{color:var(--dsw-alias-label-caption);font-size:11px;line-height:16px}
 /* 底部状态栏：发送结果和「这一轮在干什么」都只在这一行里说，不再挤进输入框。
    左边是 DSH 的 composer 统计药丸（N 轮 M 步 · X tok · 缓存命中 …%），
@@ -3361,7 +3338,6 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
       const [older, setOlder] = useState([])
       const [before, setBefore] = useState(null)
       const [hasMore, setHasMore] = useState(false)
-      const [loadingMore, setLoadingMore] = useState(false)
       // 发送回执放在最底部的状态栏，不塞进输入框：输入框只放输入，
       // 结果和「正在跑」的提示统一在底部一行里说。
       const [note, setNote] = useState(null)
@@ -3370,6 +3346,14 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
       const [pending, setPending] = useState([])
       const olderKey = useRef(null)
       const echoSeq = useRef(0)
+      // 一次只允许有一个「取上一页」在飞：滚到顶、下拉、滚轮都会调它，
+      // 用 state 判断会慢一拍（同一帧里连调两次都看得见还没开始）。
+      const loadingRef = useRef(false)
+      // 下拉手势的起点：贴到顶边再往下拉时滚动区不动，也就不会有 scroll 事件。
+      const pullFrom = useRef(null)
+      // 上一次的滚动位置。刚打开会话、内容还在铺开时会先来一个 scrollTop=0 的
+      // 事件，那不是用户滚上去的，不该为它去取上一页。
+      const lastTop = useRef(null)
 
       const fresh = detail?.transcript ?? []
       // pushEcho 是在回调里读历史的，闭包里那份可能已经过期，用 ref 拿最新的。
@@ -3409,6 +3393,8 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
         // 换会话时把上一条会话的临时消息清掉，否则会串到别的会话里。
         setPending([])
         olderKey.current = null
+        lastTop.current = null
+        pullFrom.current = null
         stick.current = true
       }, [session.id])
 
@@ -3481,11 +3467,16 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
       // 向上滚到顶附近时取更早的一页。加载完要把滚动位置补回去，
       // 否则新插入的内容会把视口顶走，用户会觉得页面「跳」了一下。
       const loadMore = useCallback(async () => {
-        if (loadingMore || !hasMore || !before) return
+        if (loadingRef.current || !hasMore || !before) return
+        // 游标得是这个会话自己的：刚切会话时 state 里还是上一个会话的游标，
+        // 拿它去翻页会把别人的消息插进来。olderKey 只在同步完这个会话的
+        // 游标后才等于 session.id。
+        if (olderKey.current !== session.id) return
+        loadingRef.current = true
+        const forSession = session.id
         const node = scroller.current
         const prevHeight = node ? node.scrollHeight : 0
         const prevTop = node ? node.scrollTop : 0
-        setLoadingMore(true)
         try {
           const payload = await call('POST', 'codex-monitor/more', {
             threadId: session.id,
@@ -3494,11 +3485,14 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
           })
           const page = payload.data ?? {}
           const rows = page.entries ?? []
+          // 这一页回来之前又换了会话：整页作废，别污染新会话。
+          if (olderKey.current !== forSession) return
           if (rows.length) setOlder((prev) => [...rows, ...prev])
           setBefore(page.before ?? null)
           setHasMore(page.hasMore === true && rows.length > 0)
-          stick.current = false
-          // 等 DOM 长出新的高度再补滚动位置。
+          // 只有在真的能滚动时才停止跟随底部；内容还不够一屏时本来就在底部，
+          // 新消息该继续跟过来。
+          if (node && node.scrollHeight > node.clientHeight + 8) stick.current = false
           // 等 DOM 长出新的高度再补滚动位置，否则新内容会把视口顶走。
           requestAnimationFrame(() => {
             const now = scroller.current
@@ -3507,16 +3501,56 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
         } catch {
           setHasMore(false)
         } finally {
-          setLoadingMore(false)
+          loadingRef.current = false
         }
-      }, [loadingMore, hasMore, before, session.id])
+      }, [hasMore, before, session.id])
 
       const onScroll = () => {
         const node = scroller.current
         if (!node) return
         stick.current = node.scrollHeight - node.scrollTop - node.clientHeight < 40
-        // 顶部留 80px 余量，快滚到头就提前取，别等真的贴顶。
-        if (node.scrollTop < 80) loadMore()
+        const prevTop = lastTop.current
+        lastTop.current = node.scrollTop
+        // 第一个 scroll 事件只用来记住位置（打开会话时那个假的 0 就是它）。
+        if (prevTop === null) return
+        // 一个事件里往上跳了一屏半，那不是滚出来的：滚轮一格几十像素，手指一帧也就
+        // 几百像素，这种跳变是面板重排后浏览器把滚动位置重置了（抽屉开关、内容换高度
+        // 都会）。别把它当成「滚到顶」，否则一打开会话就白白多取一页。
+        if (prevTop - node.scrollTop > node.clientHeight * 1.5) return
+        // 顶部留 80px 余量，快滚到头就提前取，别等真的贴顶。要求「比上一次更靠上」，
+        // 这样贴顶不动时的重复事件不会一直翻页。
+        if (node.scrollTop < 80 && node.scrollTop < prevTop) loadMore()
+      }
+
+      // 桌面上滚到顶之后继续往上滚，滚动区已经不动了，不会再发 scroll。
+      const onWheel = (event) => {
+        const node = scroller.current
+        if (!node || event.deltaY >= 0) return
+        if (node.scrollTop <= 0) loadMore()
+      }
+
+      // 手机上「下拉碰到边缘」：手指按下时已经在顶上，再往下拖就直接取上一页。
+      // 拖够 24px 才算数，免得手一抖就触发。
+      const onTouchStart = (event) => {
+        const node = scroller.current
+        const y = event.touches?.[0]?.clientY
+        pullFrom.current =
+          node && node.scrollTop <= 0 && typeof y === 'number' ? y : null
+      }
+
+      const onTouchMove = (event) => {
+        const node = scroller.current
+        const from = pullFrom.current
+        const y = event.touches?.[0]?.clientY
+        if (!node || from === null || typeof y !== 'number') return
+        if (node.scrollTop > 0) {
+          pullFrom.current = null
+          return
+        }
+        if (y - from > 24) {
+          pullFrom.current = null
+          loadMore()
+        }
       }
 
       const questions = detail?.questions ?? session.questions ?? []
@@ -3561,21 +3595,10 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
             className: 'cxm-transcript',
             ref: scroller,
             onScroll,
-            'data-more': hasMore || loadingMore ? 'true' : 'false',
+            onWheel,
+            onTouchStart,
+            onTouchMove,
           },
-          hasMore || loadingMore
-            ? h(
-                'div',
-                { className: 'cxm-more', style: { textAlign: 'center', flex: 'none' } },
-                loadingMore
-                  ? t('chat.loadingMore')
-                  : h(
-                      'button',
-                      { type: 'button', className: 'cxm-more-btn', onClick: loadMore },
-                      t('chat.loadMore'),
-                    ),
-              )
-            : null,
           truncated
             ? h(
                 'div',

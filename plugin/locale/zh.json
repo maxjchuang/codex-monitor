@@ -47,8 +47,6 @@
   "chat.agent": "Codex",
   "chat.askingYou": "Codex 在等你回答",
   "chat.transcriptTruncated": "只显示最近 {n} 条。",
-  "chat.loadMore": "加载更早的消息",
-  "chat.loadingMore": "正在加载更早的消息…",
   "chat.actionRun": "共 {n} 步",
   "work.elapsed": "用时 {time}",
   "work.elapsedShort": "用时 {n} 秒",

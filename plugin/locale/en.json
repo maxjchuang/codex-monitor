@@ -47,8 +47,6 @@
   "chat.agent": "Codex",
   "chat.askingYou": "Codex is waiting for your answer",
   "chat.transcriptTruncated": "Showing the latest {n} entries only.",
-  "chat.loadMore": "Load earlier messages",
-  "chat.loadingMore": "Loading earlier messages…",
   "chat.actionRun": "{n} steps",
   "work.elapsed": "Took {time}",
   "work.elapsedShort": "Took {n}s",

@@ -244,6 +244,9 @@ let sendReply = null
 let sendFail = null
 // 预览层问过哪些路径：后端真被调到了才说明链接不是假的。
 const fileAsks = []
+// 滚到顶自动取上一页：记一下后端被问了几次，回一条更早的消息并收掉 hasMore。
+let moreCalls = 0
+const earlierEntry = { role: 'user', at: 1795430000, text: '更早的一条消息' }
 
 // 从请求体里取出 threadId。真实接口把参数放在 POST 的 JSON body 里。
 function requestedThreadId(options) {
@@ -261,6 +264,12 @@ globalThis.fetch = async (url, options) => {
   calls.push(String(url))
   if (String(url).includes('codex-monitor/send') && typeof options?.body === 'string') {
     try { sentBodies.push(JSON.parse(options.body)) } catch { sentBodies.push(null) }
+  }
+  if (String(url).includes('codex-monitor/more')) {
+    moreCalls += 1
+    return { ok: true, status: 200, json: async () => ({ ok: true, data: {
+      entries: [earlierEntry], before: null, hasMore: false,
+    } }) }
   }
   // 模型目录：选择器第一次打开时拉一次。
   if (String(url).includes('codex-monitor/models')) {
@@ -336,7 +345,7 @@ const dict = {
   'chat.loading': '正在读取对话…', 'chat.empty': '这个会话还没有内容',
   'chat.error': '读不到这个会话：{error}', 'chat.retry': '重试',
   'chat.transcriptTruncated': '只显示最近 {n} 条。',
-  'chat.loadMore': '加载更早的消息', 'chat.loadingMore': '正在加载更早的消息…', 'chat.actionRun': '共 {n} 步',
+  'chat.actionRun': '共 {n} 步',
   'chat.you': '你', 'chat.agent': 'Codex', 'chat.askingYou': 'Codex 在等你回答',
   'reply.placeholder': '给这个 Codex 会话发消息…', 'reply.send': '发送',
   'reply.sending': '发送中…', 'reply.sent': '这条消息已排队，将在下一轮发出。',
@@ -427,7 +436,8 @@ const classes = []
 const clickables = []
 let listOpenAttr = null
 let drawerAttr = null
-let moreAttr = null
+// 滚动区节点与它的滚动度量：假 DOM 没有布局，手工给一份，onScroll 里那套判断才跑得动。
+let transcriptNode = null
 let dockParent = null
 // 卡片里的按钮行现在是 DSH 的 .uV2eYG_row（左边「+」，右边模型 + 发送键），
 // dock 不再包着发送键。
@@ -549,7 +559,12 @@ function walk(node, at) {
     drawerAttr = node.props['data-drawer']
   }
   if (typeof cls === 'string' && cls.includes('cxm-transcript')) {
-    moreAttr = node.props['data-more']
+    transcriptNode = node
+    node.scrollHeight = 2000
+    node.clientHeight = 600
+    node.scrollTop = 0
+    // 假 React 不给 ref 赋值，这里补上：onScroll / 下拉手势都从 ref 拿滚动区。
+    if (node.props?.ref && typeof node.props.ref === 'object') node.props.ref.current = node
   }
   if (typeof cls === 'string' && cls.split(/\s+/).includes('cxm-row')
       && node.props?.['data-selected'] === 'true') {
@@ -697,7 +712,6 @@ function renderOnce() {
   echoMarks = []
   listOpenAttr = null
   drawerAttr = null
-  moreAttr = null
   path = ''
   const page = regs.find((r) => r.o.name === 'main')
   walk(React.createElement(page.c), '')
@@ -869,10 +883,58 @@ async function runUnknownModelFlow() {
   }
 }
 
+// ── 滚到顶自动取上一页：界面上不该再有「加载更早的消息」按钮 ────────────────
+// 三种触发都验一遍：滚到顶（scroll）、贴边下拉（手机上滚不动，只有手势）、
+// 滚轮往上（桌面上已经贴顶，不再发 scroll）。每次都是干净挂载，hasMore 从头开始。
+async function loadEarlierProbe() {
+  const out = { open: 0, reset: 0, scroll: 0, scrollText: false, pull: 0, wheel: 0 }
+  await cleanRemount()
+  // 打开会话时内容还在铺开，会先来一个 scrollTop=0 的事件：那一次不该翻页。
+  const openBefore = moreCalls
+  transcriptNode.scrollTop = 0
+  transcriptNode.props.onScroll?.()
+  await settle()
+  out.open = moreCalls - openBefore
+  // 抽屉开关、内容换高度时浏览器会把滚动位置重置成 0，一个事件里跳一屏多：
+  // 那不是用户滚上去的，别当成滚到顶。
+  transcriptNode.scrollTop = 1800
+  transcriptNode.props.onScroll?.()
+  const resetBefore = moreCalls
+  transcriptNode.scrollTop = 0
+  transcriptNode.props.onScroll?.()
+  await settle()
+  out.reset = moreCalls - resetBefore
+  const before = moreCalls
+  // 真的滚上去是一帧一帧的，不是一步跳到底。
+  for (const top of [1500, 1200, 900, 600, 300, 100, 0]) {
+    transcriptNode.scrollTop = top
+    transcriptNode.props.onScroll?.()
+  }
+  await settle()
+  out.scroll = moreCalls - before
+  out.scrollText = texts.some((x) => String(x).includes('更早的一条消息'))
+  await cleanRemount()
+  const pullBefore = moreCalls
+  transcriptNode.scrollTop = 0
+  transcriptNode.props.onTouchStart?.({ touches: [{ clientY: 300 }] })
+  transcriptNode.props.onTouchMove?.({ touches: [{ clientY: 360 }] })
+  await settle()
+  out.pull = moreCalls - pullBefore
+  await cleanRemount()
+  const wheelBefore = moreCalls
+  transcriptNode.scrollTop = 0
+  transcriptNode.props.onWheel?.({ deltaY: -120 })
+  await settle()
+  out.wheel = moreCalls - wheelBefore
+  await cleanRemount()
+  return out
+}
+
 const attachFlow = await runAttachFlow()
 const modelFlow = await runModelFlow()
 const lockedFlow = await runLockedModelFlow()
 const unknownModelFlow = await runUnknownModelFlow()
+const earlierFlow = await loadEarlierProbe()
 // 回到干净挂载：下面几条检查断言的是「什么都没传、什么都没选」的初始界面。
 await cleanRemount()
 const baseAttach = {
@@ -988,8 +1050,15 @@ const checks = [
   ['both grouping modes offered', joined.includes('按项目') && joined.includes('按最近')],
   ['waiting question surfaced in list', joined.includes('是否删除空白子记录')],
   ['auto-selected the top session', calls.some((u) => u.includes('status'))],
-  ['transcript: load-more control offered when more exists',
-    joined.includes('加载更早的消息')],
+  // 界面上不再有「加载更早的消息」这个按钮：滚到顶/贴边下拉就自动取。
+  ['transcript: no load-earlier control is rendered',
+    !joined.includes('加载更早的消息') && !joined.includes('正在加载更早的消息')],
+  ['transcript: opening a session does not page by itself', earlierFlow.open === 0],
+  ['transcript: a browser scroll reset does not page', earlierFlow.reset === 0],
+  ['transcript: scrolling to the top loads the earlier page',
+    earlierFlow.scroll === 1 && earlierFlow.scrollText],
+  ['transcript: pulling down at the top loads the earlier page', earlierFlow.pull === 1],
+  ['transcript: wheeling up at the top loads the earlier page', earlierFlow.wheel === 1],
   ['transcript: user message rendered', joined.includes('帮我修一下 表格组件 的空行')],
   // 中间过程默认收起，正文里不该出现里面的内容，但「用时」那一行要在。
   ['refresh is an icon button, not text', refresh_is_icon_button()],
@@ -1199,22 +1268,21 @@ const checks = [
     return selectors.length >= 4 && selectors.every((sel) =>
       sel.includes("html:not([data-platform='darwin']):not([data-windows-titlebar])"))
   })()],
-  // 手机上滚过去的消息会从「加载更早的消息」条子上方那条 16px 的缝里露出半行，
-  // 看起来像页面破了个洞。条子自己出这段上留白，吸在滚动区真正的顶边上，底色用实色。
-  ['load-earlier bar covers the top of the scroll area', (() => {
+  // 取上一页的过程里界面上什么都不出现：没有按钮条，也没有「正在加载」的圈或
+  // 提示条。滚动区一直用自己的 16px 上留白，不需要为吸顶条打补丁。
+  ['loading an earlier page renders nothing', (() => {
     const style = headChildren.find((el) => el['data-plugin-css'] === 'codex-monitor')
     const css = style ? String(style.textContent) : ''
-    const bar = css.match(/\.cxm-more\{([^}]*)\}/)
-    const flush = css.match(/\.cxm-transcript\[data-more='true'\]\{([^}]*)\}/)
-    if (!bar || !flush) return false
-    const body = bar[1].replace(/\s+/g, ' ')
-    return /position:\s*sticky/.test(body) && /top:\s*-1px/.test(body)
-      && /padding:\s*22px 0 10px/.test(body)
-      && /background:\s*var\(--dsw-alias-bg-base\)/.test(body)
-      && /padding-top:\s*0/.test(flush[1])
+    return !/data-more/.test(css) && !/cxm-more/.test(css)
+      && /\.cxm-transcript\{[^}]*padding:\s*16px 24px 8px/.test(css)
   })()],
-  // 有没有这条吸顶条是渲染时才知道的，用 data-more 告诉 CSS，别指望 :has()。
-  ['transcript announces the load-earlier bar', moreAttr === 'true'],
+  // 贴到顶边再往下拉是「取上一页」的手势，不能被浏览器当成下拉刷新整页。
+  ['the transcript keeps the pull gesture to itself', (() => {
+    const style = headChildren.find((el) => el['data-plugin-css'] === 'codex-monitor')
+    const css = style ? String(style.textContent) : ''
+    const box = css.match(/\.cxm-transcript\{([^}]*)\}/)
+    return Boolean(box) && /overscroll-behavior:\s*contain/.test(box[1])
+  })()],
   // 改文件不是一条命令，而是一张卡片：标题「已编辑 N 个文件」+ 汇总增删 +
   // 逐文件增删。后端已经把一轮里的多次 fileChange 合并好了。
   ['a turn with file changes renders an edited-files card', (() => {

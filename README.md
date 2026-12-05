@@ -83,8 +83,10 @@ edits under `plugin/` are live after a reload. `sync-plugin.sh` mirrors `codex_c
 ### Reading a session
 
 - A session opens on its latest turn with one page of history, sized to fill a phone screen rather
-  than to carry the whole conversation; scrolling up fetches the page before it, and the view stays
-  where it was.
+  than to carry the whole conversation. Reaching the top edge pulls the page before it — by
+  scrolling up, by dragging down once the transcript is already at the top, or with the wheel on a
+  desktop — and there is no "load earlier" button to press. The view stays on the message you were
+  reading while the older page is spliced in above it.
 - A run of commands and edits collapses into one `用时` block you can expand.
 - Links to local files are clickable. The browser cannot open `file://`, so the plugin asks its own
   backend for the bytes: images come back as a data URL, text with line numbers, folders as a
@@ -180,9 +182,11 @@ that applies (no breakpoint of our own). The two desktop shells that reserve tha
 macOS (`data-platform="darwin"`) and the Windows title bar — are excluded, so the desktop layout is
 untouched.
 
-The "load earlier" control sticks to the top of the transcript. It owns the 22px of padding above
-itself, so the transcript drops its own top padding while the control is there and the bar stays
-flush against the header instead of leaving a 16px stripe where scrolled messages peek through.
+Older pages load themselves, so the transcript has no "load earlier" bar above it: reaching the top
+edge — scrolling, or dragging down when it is already there — asks for the page before it, and
+nothing appears while that page is on its way. The transcript also keeps the pull gesture to itself
+(`overscroll-behavior: contain`), so a pull at the edge fetches history instead of reloading the
+whole page.
 
 <img src="docs/panel-mobile.png" alt="The Codex monitor page at phone width" width="320">
 
@@ -251,7 +255,7 @@ this path: they go through `codex queue`.
 
 ```bash
 python3 -m unittest discover -s tests -v      # 192 tests, no Codex needed
-cd plugin && node verify-ui.mjs               # 105 render/structure checks
+cd plugin && node verify-ui.mjs               # 110 render/structure checks
 cd plugin && node verify-markdown.mjs         # 30 Markdown checks
 cd plugin && node verify-host.mjs             # 17 host-route checks (needs real Codex data)
 cd plugin && node preview.mjs /tmp/panel.png  # render the page from a fixture payload
