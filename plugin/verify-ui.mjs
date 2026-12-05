@@ -717,17 +717,30 @@ const checks = [
       && placeholderTexts.length === 1
       && placeholderTexts[0] === '给这个 Codex 会话发消息…'
   })()],
-  // DSH 的输入卡片底部是「+ / 模型 / 发送」这一行，不是只有一个发送键。
-  ['the composer row has a leading add button', (() => {
-    if (!addButton) return false
-    // 插件没有上传通道，所以它是禁用的——不能假装能加附件。
-    return addButton.props.disabled === true
-  })()],
+  // DSH 的输入卡片底部左边有个附件「+」，但插件没有上传通道（codex queue 只带文本）。
+  // 画一个点不动的按钮比没有更糟：用户会一直去点它。
+  ['the composer has no dead attachment control', addButton === null],
   ['the composer row shows the session model', (() => {
     if (!modelChip) return false
     const label = nodeText(modelChip)
     // DSH 的选择器写的是「模型 / 推理档位」，不是只有模型名。
     return label === 'm / medium'
+  })()],
+  // 模型这里不能改（切换要走 Codex），所以它必须是纯文字标签：
+  // 一旦渲染成按钮/下拉，或者画上 DSH 那个下拉箭头，就又是个假控件。
+  ['the model chip is a read-only label, not a control', (() => {
+    if (!modelChip || modelChip.type !== 'span') return false
+    const style = headChildren.find((el) => el['data-plugin-css'] === 'codex-monitor')
+    const css = style ? String(style.textContent) : ''
+    return !/\.cxm-model\{[^}]*background-image/.test(css)
+      && !/\.cxm-model\{[^}]*cursor:\s*pointer/.test(css)
+  })()],
+  // 输入区必须铺满卡片：不写 width 的 textarea 按 cols=20 排（185px），
+  // 中文每行十来个字就折行，自动长高也会算错。
+  ['the textarea fills the composer card', (() => {
+    const style = headChildren.find((el) => el['data-plugin-css'] === 'codex-monitor')
+    const css = style ? String(style.textContent) : ''
+    return /\.cxm-textarea\{[^}]*width:100%/.test(css)
   })()],
   // 改文件不是一条命令，而是一张卡片：标题「已编辑 N 个文件」+ 汇总增删 +
   // 逐文件增删。后端已经把一轮里的多次 fileChange 合并好了。

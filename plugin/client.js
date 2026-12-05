@@ -112,7 +112,6 @@ window.__ModuleLoader__.load({
       'chat.imageAlt': '用户附的图 {n}',
       'reply.note': 'Enter 发送，Shift+Enter 换行。追加为新的一轮，不打断正在跑的任务。',
       'reply.options': 'Codex 给出的选项（点击填入，需你自己发送）：',
-      'reply.attach': '插件里不能加附件，请在 Codex 桌面端附加',
       'chat.copy': '复制',
       'chat.copied': '已复制',
       'changes.title': '已编辑 {count} 个文件',
@@ -197,7 +196,6 @@ window.__ModuleLoader__.load({
       'chat.imageAlt': 'Attached image {n}',
       'reply.note': 'Enter sends, Shift+Enter for a new line. Appends a new turn without interrupting running work.',
       'reply.options': 'Options Codex offered (click to fill in, you still send):',
-      'reply.attach': 'Attachments are not available here; add them in Codex desktop',
       'chat.copy': 'Copy',
       'chat.copied': 'Copied',
       'changes.title': 'Edited {count} files',
@@ -774,47 +772,29 @@ button.cxm-files-head:focus-visible{outline:none;
   box-shadow:var(--dsw-elevation-soft);
   transition:box-shadow .1s}
 .cxm-card:focus-within{box-shadow:var(--dsw-elevation-soft), 0 0 0 1px var(--dsw-alias-border-l3)}
-.cxm-textarea{box-sizing:border-box;min-height:36px;max-height:336px;resize:none;
+/* width 必须显式写满：textarea 不给宽度就按 cols=20 排（实测 185px，卡片有 365px），
+   中文每行十来个字就折行，看起来像「换行样式坏了」；自动长高也会按错的宽度算高。 */
+.cxm-textarea{box-sizing:border-box;display:block;width:100%;min-height:36px;max-height:336px;resize:none;
   border:0;background:none;padding:4px 8px 0 14px;
   color:var(--dsw-alias-label-primary);
   caret-color:var(--dsw-alias-state-business-primary);
   font-family:inherit;font-size:var(--dsh-content-font-size,14px);
   line-height:calc(24px + var(--dsh-content-font-delta,0px));outline:none}
-/* 卡片里那一行控件：DSH 的 .uV2eYG_row —— 左右两端对齐，左边「+」，右边模型
-   选择 + 发送键；padding 2px 8px 6px 就是它自己的内边距，不要再往 dock 上加。 */
+/* 卡片里那一行控件：DSH 的 .uV2eYG_row —— padding 2px 8px 6px 是它自己的内边距，
+   不要再往 dock 上加。DSH 左边还有个附件「+」，插件没有上传通道（codex queue 只
+   带文本），所以那半边不画，只留右边的模型标签 + 发送键，靠 margin-left:auto 顶到右边。 */
 .cxm-card-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;
   gap:12px;padding:2px 8px 6px;min-width:0;container-type:inline-size}
-.cxm-tools{display:flex;align-items:center;gap:12px;min-width:0}
 .cxm-trailing{flex:none;margin-left:auto;display:flex;align-items:center;gap:12px;
   min-width:0}
 @container (max-width:560px){.cxm-card-row{gap:8px}}
-/* 「+」：DSH 的 .uV2eYG_add，28px 正圆、selector 底色、无边框。 */
-.cxm-add{display:grid;place-items:center;flex:none;width:28px;height:28px;
-  border:none;border-radius:999px;corner-shape:round;
-  background:var(--dsw-specific-selector);color:var(--dsw-alias-label-primary);
-  cursor:pointer;padding:0}
-.cxm-add svg{display:block}
-@media (hover:hover){
-  .cxm-add:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-solid)}
-}
-.cxm-add:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);
-  outline-offset:2px}
-.cxm-add:disabled{opacity:.5;cursor:default}
-/* 模型选择器：DSH 的 .uV2eYG_select，28px 高、透明底、右侧 12px 的箭头图标，
-   次要色 13px/500。箭头和 DSH 一样走背景图（原生 select 的做法）：文字右边留
-   20px，箭头贴在 right 4px，所以文字和箭头之间正好 4px，不会被挤在一起。
-   它只显示当前会话的「模型 / 推理档位」，不能在这里切（切换要走 Codex）。 */
-.cxm-model{max-width:220px;height:28px;padding:0 20px 0 8px;border:none;
-  border-radius:var(--dsw-radius-sm);outline:none;background-color:transparent;
-  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2381858C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat:no-repeat;background-position:right 4px center;
-  background-size:12px 12px;color:var(--dsw-alias-label-secondary);
-  font-family:inherit;font-size:13px;font-weight:500;
-  /* 原生 select 会把文字在 28px 里垂直居中，span 不会：行高给满 28px 才对得上，
-     否则文字比箭头高 4px，看着像箭头掉下去了。 */
-  line-height:28px;
-  white-space:nowrap;text-overflow:ellipsis;overflow:hidden;cursor:default;
-  appearance:none}
+/* 模型与推理档位：只显示，不能选。DSH 那里是个 28px 高的下拉（右侧带箭头），
+   但模型是 Codex 会话自己的设置，插件没有改它的通道——画个箭头就是个骗人的控件，
+   所以这里就是一个次要色的标签。 */
+.cxm-model{max-width:220px;height:28px;padding:0 8px;border:none;
+  border-radius:var(--dsw-radius-sm);color:var(--dsw-alias-label-secondary);
+  font-family:inherit;font-size:13px;font-weight:500;line-height:28px;
+  white-space:nowrap;text-overflow:ellipsis;overflow:hidden;cursor:default}
 /* 底部按钮行：DSH 的 .uV2eYG_dock，左右两端对齐由 .cxm-card-row 负责，
    dock 只剩上边距，这里保留给「选项按钮」那一行用。 */
 .cxm-dock{display:flex;align-items:center;justify-content:center;gap:12px;
@@ -1415,18 +1395,6 @@ button.cxm-files-head:focus-visible{outline:none;
           strokeLinecap: 'round', strokeLinejoin: 'round',
         }),
         h('path', { d: 'M6.4 1.6h3.2', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round' }),
-      )
-    }
-
-    /** 「+」：两条正交的短线，14px 见方（DSH 的 IconPlusOutlineMedium size=14）。 */
-    function PlusGlyph() {
-      return h(
-        Glyph,
-        { size: 14 },
-        h('path', {
-          d: 'M8 3.2v9.6M3.2 8h9.6',
-          stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round',
-        }),
       )
     }
 
@@ -2108,23 +2076,6 @@ button.cxm-files-head:focus-visible{outline:none;
           h(
             'div',
             { className: 'cxm-card-row' },
-          h(
-            'div',
-            { className: 'cxm-tools' },
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'cxm-add',
-                'aria-label': t('reply.attach'),
-                title: t('reply.attach'),
-                // 插件拿不到宿主的附件选择器，也没有上传通道。这里不假装能加，
-                // 直接禁用并把原因写在 title 里。
-                disabled: true,
-              },
-              h(PlusGlyph),
-            ),
-          ),
           h(
             'div',
             { className: 'cxm-trailing' },

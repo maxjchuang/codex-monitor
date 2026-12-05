@@ -250,8 +250,9 @@ tests/                # the Python suite
 - Status reflects the local Codex store; sessions driven from another machine will not appear.
 - macOS only: writer-lock detection uses `lsof` and `ps` against `ChatGPT.app`/`Codex.app`.
 - A few deliberate deviations from DSH's own chat rows: the action row has a copy button but no
-  usage pill or branch icon, the attachment `+` is disabled (Codex owns attachments), and paths are
-  shown relative to the session's working directory rather than as absolute paths.
+  usage pill or branch icon, the composer has no attachment `+` (`codex queue` carries text only, and
+  a button that cannot work is worse than no button), the model chip is a read-only label rather
+  than a selector, and paths are shown relative to the session's working directory.
 
 ## Using it as a DSH skill
 

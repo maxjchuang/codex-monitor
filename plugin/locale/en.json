@@ -69,7 +69,6 @@
   "reply.deliveryFailedNoReason": "This did not go through, reason unknown. Your text is still here; send it again.",
   "reply.handedOver": "Queued for Codex desktop; it goes out on the next turn. It will pick it up and run it in the original session, at its own pace.",
   "reply.handedOverUncertain": "This message may already be queued, but that could not be confirmed. Check the original session before sending again.",
-  "reply.attach": "Attachments are not available here; add them in Codex desktop",
   "chat.copy": "Copy",
   "chat.copied": "Copied",
   "changes.title": "Edited {count} files",

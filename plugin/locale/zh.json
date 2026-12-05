@@ -69,7 +69,6 @@
   "reply.deliveryFailedNoReason": "这条没发出去，原因未知。内容还在，可以再发一次。",
   "reply.handedOver": "这条消息已交给 Codex 桌面端，排队中，将在下一轮发出。回到原会话就能看到进度。",
   "reply.handedOverUncertain": "这条消息可能已经在排队，但未能确认。请到原会话确认，不要重复发送。",
-  "reply.attach": "插件里不能加附件，请在 Codex 桌面端附加",
   "chat.copy": "复制",
   "chat.copied": "已复制",
   "changes.title": "已编辑 {count} 个文件",
