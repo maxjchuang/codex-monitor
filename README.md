@@ -16,9 +16,10 @@ It can also send work into any existing session, or start a new one.
 - **A sidebar entry with a live badge.** A dot appears while any session waits for you, and the
   count rides along in the row's accessible label. The badge keeps working while the panel is
   closed.
-- **Every session in one list**, grouped by project, with Codex's own pinned group on top. Waiting
-  sessions float to the top with the pending question inline, so you can see what is being asked
-  without opening anything.
+- **Every session in one list**, grouped by project, with Codex's own pinned group on top. The list
+  sits on the right of the page, away from DSH's own sidebar: two sidebar-shaped columns with two
+  identical collapse buttons next to each other is a trap. Waiting sessions float to the top with
+  the pending question inline, so you can see what is being asked without opening anything.
 - **The full conversation**, rendered the way DSH renders its own: Markdown with tables and code,
   a collapsible “用时” (thinking time) block, the changed-files card with per-file counts, the model
   and reasoning effort, and a status bar with turns, steps, tokens, cache hits and context use.
@@ -28,7 +29,8 @@ It can also send work into any existing session, or start a new one.
 - **A working composer.** Type and press Enter. Attach screenshots with `+`, and pick the model and
   reasoning effort from a menu built from Codex's own `model/list`. Options Codex offered are listed
   as buttons that *fill the box* — they never send on their own.
-- **It fits on a phone.** Below 768px the session list becomes a drawer and the composer stays put.
+- **It fits on a phone.** Below 768px the session list becomes a drawer that slides in from the
+  right, and the composer stays put.
 
 ## Two front ends, one implementation
 
@@ -176,9 +178,10 @@ the bottom. Below 480px the stats also drop the cache-hit segment so the rest fi
 
 The shell insets every plugin page 48px from the top on phones, leaving that band to its own floating
 sidebar button — on a page with its own header that reads as an empty stripe. So in drawer mode the
-page takes the band back: the title row moves up into it, the 52px left inset keeps clear of the
-shell's button, and the host's `data-sidebar-drawer` / `data-global-panel` attributes decide when
-that applies (no breakpoint of our own). The two desktop shells that reserve that band themselves —
+page takes the band back: the title row moves up into it, the title is centred with 84px of
+clearance on each side — the shell's floating button on the left, the state chip and the list
+toggle on the right — and the host's `data-sidebar-drawer` / `data-global-panel` attributes decide
+when that applies (no breakpoint of our own). The two desktop shells that reserve that band themselves —
 macOS (`data-platform="darwin"`) and the Windows title bar — are excluded, so the desktop layout is
 untouched.
 
@@ -255,7 +258,7 @@ this path: they go through `codex queue`.
 
 ```bash
 python3 -m unittest discover -s tests -v      # 192 tests, no Codex needed
-cd plugin && node verify-ui.mjs               # 110 render/structure checks
+cd plugin && node verify-ui.mjs               # 114 render/structure checks
 cd plugin && node verify-markdown.mjs         # 30 Markdown checks
 cd plugin && node verify-host.mjs             # 17 host-route checks (needs real Codex data)
 cd plugin && node preview.mjs /tmp/panel.png  # render the page from a fixture payload

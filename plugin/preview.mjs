@@ -418,20 +418,18 @@ ${drawer === 'true' ? '<div data-sidebar-drawer="true"><div data-global-panel=""
   <button class="cxm-drawer-mask" aria-hidden="true"></button>
   <div class="cxm-chat-pane">
     <div class="cxm-chat-head">
-      <button class="cxm-list-toggle" aria-label="收起会话列表">
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-          <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" stroke="currentColor" stroke-width="1.3"/>
-          <path d="M6.25 2.75v10.5" stroke="currentColor" stroke-width="1.3"/>
-          <rect x="3.1" y="4.1" width="2.1" height="7.8" rx="0.9" fill="currentColor"/>
-        </svg>
-      </button>
       <div class="cxm-chat-titles">
         <h2 class="cxm-chat-name">修表格空行</h2>
-        <div class="cxm-chat-meta">design-system · gpt-5-codex · 01a1f73c</div>
       </div>
       <div class="cxm-chat-side">
         <span class="cxm-chip" data-tone="warn">等你回答</span>
-        <button class="cxm-icon-btn" aria-label="刷新" title="刷新"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false"><path d="M14 8a6 6 0 0 1-10.2 4.3L2 10.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 14v-3.5h3.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M2 8a6 6 0 0 1 10.2-4.3L14 5.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 2v3.5h-3.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button class="cxm-list-toggle" aria-label="收起会话列表">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+            <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" stroke="currentColor" stroke-width="1.3"/>
+            <path d="M9.75 2.75v10.5" stroke="currentColor" stroke-width="1.3"/>
+            <rect x="10.8" y="4.1" width="2.1" height="7.8" rx="0.9" fill="currentColor"/>
+          </svg>
+        </button>
       </div>
     </div>
     <div class="cxm-transcript">

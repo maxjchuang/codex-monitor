@@ -1038,7 +1038,7 @@ const checks = [
   ['unreadable markdown image degrades to its alt text',
     joined.includes('坏图') && !joined.includes('/nope/missing.png')],
   ['attached image sits outside the bubble', shotInsideBubble === 0],
-  ['left pane title translated', joined.includes('会话')],
+  ['list pane title translated', joined.includes('会话')],
   ['counts interpolated', joined.includes('3 个会话 · 1 正在跑 · 1 等你回复')],
   ['both sessions listed', joined.includes('修 表格组件') && joined.includes('讨论设计')],
   // 置顶会话单独成组，组头叫「置顶」。
@@ -1108,6 +1108,35 @@ const checks = [
   ['narrow drawer renders a scrim', narrow_drawer_has_scrim()],
   ['narrow page is marked as drawer', narrow_marks_drawer()],
   ['desktop is not a drawer', desktopDrawerAttr === 'false'],
+  // 列表在右边：DSH 自己的侧栏和它的开合按钮都在左边，两个都放左边会撞在一起。
+  ['the session list sits right of the conversation', (() => {
+    const style = headChildren.find((el) => el['data-plugin-css'] === 'codex-monitor')
+    const css = style ? String(style.textContent) : ''
+    const chat = css.match(/\.cxm-page > \.cxm-chat-pane\{([^}]*)\}/)
+    const list = css.match(/\.cxm-page > \.cxm-list-pane\{([^}]*)\}/)
+    return Boolean(chat) && Boolean(list)
+      && /order:\s*1/.test(chat[1]) && /order:\s*2/.test(list[1])
+      && /\.cxm-list-pane\{[^}]*border-left:1px solid/.test(css)
+  })()],
+  ['the drawer slides in from the right', (() => {
+    const style = headChildren.find((el) => el['data-plugin-css'] === 'codex-monitor')
+    const css = style ? String(style.textContent) : ''
+    const box = css.match(/\.cxm-page\[data-drawer='true'\] \.cxm-list-pane\{([^}]*)\}/)
+    const closed = css.match(/\.cxm-page\[data-drawer='true'\] \.cxm-list-pane\[data-open='false'\]\{([^}]*)\}/)
+    return Boolean(box) && Boolean(closed)
+      && /inset:\s*0 0 0 auto/.test(box[1]) && /translate\(100%\)/.test(closed[1])
+  })()],
+  // 标题行只剩一行居中标题：项目/模型/会话 id 那行小字去掉了，刷新按钮也去掉了。
+  ['the chat head is a single centred title', (() => {
+    const style = headChildren.find((el) => el['data-plugin-css'] === 'codex-monitor')
+    const css = style ? String(style.textContent) : ''
+    const titles = css.match(/\.cxm-chat-titles\{([^}]*)\}/)
+    return Boolean(titles) && /text-align:\s*center/.test(titles[1])
+      && !/cxm-chat-meta/.test(css) && !classes.some((c) => c.includes('cxm-chat-meta'))
+  })()],
+  // clickables 每次渲染都重建，按它数才是「这一屏上有几个」。
+  ['the chat head has no refresh button',
+    clickables.filter((b) => b.label === '刷新' || b.label === 'Refresh').length === 1],
   ['send button is an icon button', send_is_icon_button()],
   ['send button has no text label', send_has_no_text()],
   ['send button sits in its own dock row', send_is_in_dock()],
@@ -1248,15 +1277,18 @@ const checks = [
     if (!rule) return false
     return /margin-top:\s*-48px/.test(rule[1]) && /height:\s*calc\(100%\s*\+\s*48px\)/.test(rule[1])
   })()],
-  // 带子里那颗 28px 浮动按钮在 left:12px，标题行左内边距要把它让出来，
-  // 否则我们的列表开关会压在它上面点不动。
+  // 带子里那颗 28px 浮动按钮在 left:12px。标题居中后两边都要留出同样的空当：
+  // 左边是宿主那颗按钮，右边是状态药丸和列表开关，谁也不压谁。
   ['the header clears the floating sidebar button', (() => {
     const style = headChildren.find((el) => el['data-plugin-css'] === 'codex-monitor')
     const css = style ? String(style.textContent) : ''
     const rule = css.match(/html:not\(\[data-platform='darwin'\]\):not\(\[data-windows-titlebar\]\)[^{]*\[data-sidebar-drawer\][^{]*\.cxm-chat-head\{([^}]*)\}/)
-    if (!rule) return false
+    const side = css.match(/html:not\(\[data-platform='darwin'\]\):not\(\[data-windows-titlebar\]\)[^{]*\[data-sidebar-drawer\][^{]*\.cxm-chat-side\{([^}]*)\}/)
+    const titles = css.match(/\.cxm-chat-titles\{([^}]*)\}/)
+    if (!rule || !side || !titles) return false
     const body = rule[1].replace(/\s+/g, ' ')
-    return /height:\s*48px/.test(body) && /padding:\s*0 14px 0 52px/.test(body)
+    return /height:\s*48px/.test(body) && /padding:\s*0 14px(?![^;]*52px)/.test(body)
+      && /right:\s*14px/.test(side[1]) && /padding:\s*0 84px/.test(titles[1])
   })()],
   // 桌面版 html 带 data-platform=darwin / data-windows-titlebar，宿主的 48px 让位算
   // 下来是 0，没有带子可占；上提就会钻到窗口标题栏底下。所以每条占带子的规则都必须
@@ -1438,7 +1470,7 @@ function toggle_hides_list() {
 // 刷新不该是文字按钮：要能靠 aria-label 被读屏找到，图标本身对读屏隐藏。
 function refresh_is_icon_button() {
   const btns = allButtons.filter((b) => b.cls.includes('cxm-icon-btn'))
-  if (btns.length < 2) return false
+  if (btns.length < 1) return false
   return btns.every((b) => {
     // 读屏靠 aria-label；按钮里不能有可见文字。
     if (b.label !== '刷新') return false

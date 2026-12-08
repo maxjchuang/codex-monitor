@@ -427,19 +427,24 @@ window.__ModuleLoader__.load({
   background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);
   font-size:var(--dsh-content-font-size,14px)}
 
-/* left: session list
+/* 会话列表放在右边，对话在左：DSH 自己的侧栏和它的开关都在左边，列表再挤左边，
+   两个「开合侧栏」的按钮就挨在一起，点哪个都容易点错。 */
+.cxm-page > .cxm-chat-pane{order:1}
+.cxm-page > .cxm-list-pane{order:2}
+/* right: session list
    Row metrics are taken from DSH's own workspace tree
    (dsh-client-ui-workspace: .sessionRow / .projectRow) rather than invented, so the
    list reads as part of the host UI: 32px session rows, 34px project rows, a 16x20
    icon slot, 12px row padding, 6px icon-to-label gap, and 12px per nesting level. */
 .cxm-list-pane{flex:none;width:clamp(240px,30%,360px);display:flex;flex-direction:column;
-  min-height:0;border-right:1px solid var(--dsw-alias-border-l3);
+  min-height:0;border-left:1px solid var(--dsw-alias-border-l3);
   transition:width .18s var(--ds-ease-in-out)}
 /* 收起时列表整个让位给对话：不是折叠成窄条，因为窄条在手机上仍然占地方，
    而且没有能表达会话内容的宽度。 */
 .cxm-list-pane[data-open='false']{display:none}
 
-/* 列表开合开关：在对话区标题栏左侧，收起后仍然能看见它，否则就找不回来了。 */
+/* 列表开合开关：在对话区标题栏右侧，挨着列表那一侧，收起后仍然能看见它，
+   否则就找不回来了。 */
 .cxm-list-toggle{flex:none;display:inline-flex;align-items:center;justify-content:center;
   width:28px;height:28px;padding:0;border:0;border-radius:var(--dsw-radius-sm);
   background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer}
@@ -448,8 +453,8 @@ window.__ModuleLoader__.load({
 .cxm-list-toggle:focus-visible{outline:var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color);
   outline-offset:-2px}
 /* 空态也要能开列表，所以标题栏独立于是否选中会话存在。 */
-.cxm-chat-top{flex:none;display:flex;align-items:center;gap:8px;
-  padding:calc(16px + var(--dsh-frame-top-clearance,0px)) 24px 0}
+.cxm-chat-top{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:8px;
+  padding:calc(14px + var(--dsh-frame-top-clearance,0px)) 24px 0}
 .cxm-list-head{padding:calc(20px + var(--dsh-frame-top-clearance,0px)) 14px 10px}
 /* DSH 的侧栏标题行是 flex-start + gap，动作紧跟在标题后面，
    不是撑到最右边（space-between）。标题短的时候那样会空出一大片。 */
@@ -535,16 +540,15 @@ window.__ModuleLoader__.load({
 /* right: conversation */
 .cxm-chat-pane{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0;
   background:var(--dsw-alias-bg-base)}
-.cxm-chat-head{flex:none;padding:calc(16px + var(--dsh-frame-top-clearance,0px)) 24px 12px;
-  display:flex;gap:10px;align-items:center;justify-content:space-between}
-/* 开合按钮和标题首行视觉对齐：标题 22px 行高，按钮 28px，用负外边距把它提上来。 */
-.cxm-chat-head > .cxm-list-toggle{margin-top:-2px}
-.cxm-chat-titles{min-width:0;flex:1}
+/* 标题行只有一行标题，水平居中；状态药丸和开合按钮绝对定位靠右，不参与居中，
+   标题再长也不会把它们挤走。上下留白对称，绝对定位的那一列才和标题同一水平线。 */
+.cxm-chat-head{flex:none;position:relative;display:flex;align-items:center;justify-content:center;
+  padding:calc(14px + var(--dsh-frame-top-clearance,0px)) 24px}
+.cxm-chat-titles{min-width:0;flex:1;text-align:center;padding:0 84px}
 .cxm-chat-name{margin:0;font-size:15px;font-weight:500;line-height:22px;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cxm-chat-meta{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;
-  margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cxm-chat-side{display:flex;align-items:center;gap:8px;flex:none}
+.cxm-chat-side{position:absolute;right:24px;top:0;bottom:0;display:flex;
+  align-items:center;gap:8px}
 
 /* Transcript follows the native conversation rhythm: one centred column, a 16px
    flow gap, and no bubble around assistant text. */
@@ -1148,21 +1152,21 @@ button.cxm-files-head:focus-visible{outline:none;
    - 遮罩用 --dsw-alias-bg-mask-1 + --dsw-mask-blur，不用自造的 rgba
    抽屉态由 JS 打上 data-drawer，跟 DSH 用 data-sidebar-drawer 一样。 */
 
-/* 抽屉态：列表浮在对话之上，收起时整块平移出屏外。 */
+/* 抽屉态：列表浮在对话之上，从右边滑出，收起时整块平移出屏外。 */
 .cxm-page[data-drawer='true']{position:relative}
-.cxm-page[data-drawer='true'] .cxm-list-pane{position:absolute;inset:0 auto 0 0;z-index:71;
+.cxm-page[data-drawer='true'] .cxm-list-pane{position:absolute;inset:0 0 0 auto;z-index:71;
   width:min(280px, calc(100% - 48px));box-sizing:border-box;
   /* DSH 在抽屉态把侧栏底色做成半透明玻璃，但那是「容器」层：它底下还有一层
      不透明的 sidebar-fill 托着，文字不会透出后面的对话。这里列表本身就是容器，
      所以用不透明底色，只把阴影和圆角交给 DSH 的观感。 */
   background:var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-base));
-  border-right:none;
-  box-shadow:0 0 0 .5px var(--dsw-alias-border-l3), 0 8px 32px rgba(0,0,0,.16);
+  border-left:none;
+  box-shadow:0 0 0 .5px var(--dsw-alias-border-l3), -8px 8px 32px rgba(0,0,0,.16);
   transition:transform var(--ds-transition-duration-slow) var(--ds-ease-in-out),
     visibility 0s linear var(--ds-transition-duration-slow);
   transform:translate(0);visibility:visible}
 .cxm-page[data-drawer='true'] .cxm-list-pane[data-open='false']{
-  transform:translate(-100%);visibility:hidden}
+  transform:translate(100%);visibility:hidden}
 /* 列表已经滑出屏幕，display:none 会让过渡失效，所以抽屉态下不再隐藏它。 */
 .cxm-page[data-drawer='true'] .cxm-list-pane[data-open='false']{display:flex}
 
@@ -1186,16 +1190,16 @@ button.cxm-files-head:focus-visible{outline:none;
    chrome 的高度，宿主的 padding 算下来是 0——那 48px 已经由窗口让出来了，再上提就钻到
    标题栏底下。手机 App 上是 html[data-platform='android']（同样没有那个变量）、普通 Web
    文档则什么标记都没有，这两种带子都是真的 48px，照提不误。
-   左内边距 52px 留给宿主那个浮动按钮（left:12px + 28px 宽 + 12px 间距），
-   我们的列表开关紧跟其后，看起来是同一组按钮。 */
+   标题居中，左右各留出 84px 给两边的按钮：左边是宿主那个浮动按钮（left:12px +
+   28px 宽），右边是状态药丸和我们的列表开关，谁也不会压在标题上。 */
 html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-drawer] [data-global-panel] .cxm-page{
   margin-top:-48px;height:calc(100% + 48px)}
 html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-drawer] [data-global-panel] .cxm-page .cxm-chat-head{
-  height:48px;padding:0 14px 0 52px;gap:8px}
-html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-drawer] [data-global-panel] .cxm-page .cxm-chat-head > .cxm-list-toggle{
-  margin-top:0}
+  height:48px;padding:0 14px}
+html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-drawer] [data-global-panel] .cxm-page .cxm-chat-side{
+  right:14px}
 html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-drawer] [data-global-panel] .cxm-page .cxm-chat-top{
-  height:48px;padding:0 14px 0 52px}
+  height:48px;padding:0 14px}
 /* 列表抽屉浮在页面之上，提到顶上以后列表头也落进带子里，收紧一点和标题行齐平。 */
 html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-drawer] [data-global-panel] .cxm-page .cxm-list-head{
   padding-top:12px}
@@ -2746,7 +2750,7 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
       )
     }
 
-    /** 列表开合开关。图标是两栏示意：左栏实心代表「显示列表」。 */
+    /** 列表开合开关。图标是两栏示意：列表在右边，所以填实的是右栏。 */
     function ListToggle({ t, listOpen, onToggle }) {
       const label = listOpen ? t('list.hide') : t('list.show')
       return h(
@@ -2771,10 +2775,10 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
             stroke: 'currentColor',
             'stroke-width': 1.3,
           }),
-          h('path', { d: 'M6.25 2.75v10.5', stroke: 'currentColor', 'stroke-width': 1.3 }),
-          // 左栏填实表示列表可见；收起时只留下空栏，图标自己说明状态。
+          h('path', { d: 'M9.75 2.75v10.5', stroke: 'currentColor', 'stroke-width': 1.3 }),
+          // 右栏填实表示列表可见；收起时只留下空栏，图标自己说明状态。
           listOpen
-            ? h('rect', { x: 3.1, y: 4.1, width: 2.1, height: 7.8, rx: 0.9, fill: 'currentColor' })
+            ? h('rect', { x: 10.8, y: 4.1, width: 2.1, height: 7.8, rx: 0.9, fill: 'currentColor' })
             : null,
         ),
       )
@@ -3561,32 +3565,16 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
         h(
           'div',
           { className: 'cxm-chat-head' },
-          h(ListToggle, { t, listOpen, onToggle: onToggleList }),
           h(
             'div',
             { className: 'cxm-chat-titles' },
             h('h2', { className: 'cxm-chat-name', title: session.title }, session.title),
-            h(
-              'div',
-              { className: 'cxm-chat-meta' },
-              [session.project, session.model, session.id].filter(Boolean).join(' · '),
-            ),
           ),
           h(
             'div',
             { className: 'cxm-chat-side' },
             h(StateChip, { t, state: session.state }),
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'cxm-icon-btn',
-                'aria-label': t('page.refresh'),
-                title: t('page.refresh'),
-                onClick: onRetry,
-              },
-              h(RefreshGlyph),
-            ),
+            h(ListToggle, { t, listOpen, onToggle: onToggleList }),
           ),
         ),
         h(
