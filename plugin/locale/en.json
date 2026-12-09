@@ -10,6 +10,8 @@
   "page.refresh": "Refresh",
   "page.empty": "No Codex sessions found. Check that ~/.codex exists and the desktop app has run at least once.",
   "page.errorTitle": "Could not read Codex state",
+  "page.crashTitle": "This panel hit an error",
+  "page.crashHint": "Only the panel failed to render — your sessions are still in Codex. Tap Retry to redraw it.",
   "page.retry": "Retry",
   "page.pythonMissing": "python3 was not found. Set CODEX_MONITOR_PYTHON to its path and reload the plugin.",
   "page.counts": "{total} sessions · {running} running · {waiting} waiting",

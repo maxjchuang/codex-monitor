@@ -106,6 +106,18 @@ const React = {
     }
     return c.defaultValue
   },
+  // 错误边界必须是 class 组件：真实 React 也一样。
+  Component: class Component {
+    constructor(props) {
+      this.props = props ?? {}
+      this.state = this.state ?? {}
+    }
+    setState(next) {
+      const patch = typeof next === 'function' ? next(this.state) : next
+      this.state = { ...this.state, ...patch }
+      dirty = true
+    }
+  },
   useSyncExternalStore(subscribe, get) {
     // Subscribe so store writes (the poller's fetch) schedule another render pass.
     const s = slot()
@@ -116,6 +128,9 @@ const React = {
     return get()
   },
 }
+
+// 真实 React 用这个标记区分 class 组件和函数组件。
+React.Component.prototype.isReactComponent = {}
 
 // ── environment ───────────────────────────────────────────────────────────────
 let captured = null
@@ -414,7 +429,10 @@ const regs = []
 // 用插件自己注册的字典来翻译，而不是夹具里另写一份：否则 client.js 漏了某个 key，
 // 测试会用夹具里的同名 key 蒙混过关，线上却显示原始 key。
 let pluginDict = null
+// 用来验证错误边界：临时让某个 key 在渲染时抛错。
+let poisonKey = null
 const t = (key, vars) => {
+  if (poisonKey !== null && key === poisonKey) throw new Error(`poisoned ${key}`)
   // 插件字典注册之后就以它为唯一来源：回退到夹具会掩盖 client.js 漏 key 的问题。
   const raw = pluginDict ? pluginDict[key] : translate(key, vars)
   if (typeof raw !== 'string') return key
@@ -489,6 +507,10 @@ let echoMsgs = []
 let echoMarks = []
 let parentClass = null
 const allButtons = []   // 跨渲染累积，方便找只出现在某次渲染里的按钮
+// class 组件的实例要跨渲染保留（错误边界的 state 就在里面）。
+const classInstances = new Map()
+// 当前正在渲染的边界栈：子树抛错时交给最近的那一个。
+const boundaryStack = []
 function walk(node, at) {
   if (node === null || node === undefined || node === false) return
   if (Array.isArray(node)) { node.forEach((n, i) => walk(n, `${at}/${i}`)); return }
@@ -534,6 +556,36 @@ function walk(node, at) {
     noteText = text
     noteTone = node.props['data-tone'] ?? null
   }
+  if (typeof node.type === 'function' && node.type.prototype?.isReactComponent) {
+    const name = node.type.name || 'Anon'
+    const key = `${at}#${name}`
+    let inst = classInstances.get(key)
+    if (!inst) {
+      inst = new node.type(node.props ?? {})
+      classInstances.set(key, inst)
+    }
+    inst.props = { ...node.props, children: node.children }
+    // 子树上一轮抛的错，这一轮先变成边界的 state，再照常画（画出来就是兜底卡片）。
+    if (inst.__pendingError && typeof node.type.getDerivedStateFromError === 'function') {
+      const caught = inst.__pendingError
+      inst.__pendingError = null
+      inst.state = { ...inst.state, ...node.type.getDerivedStateFromError(caught) }
+      inst.componentDidCatch?.(caught, { componentStack: '' })
+    }
+    path = key
+    hookIndex = 0
+    let out
+    try {
+      out = inst.render()
+    } catch (e) {
+      texts.push(`[RENDER ERROR ${name}: ${e.message}]`)
+      return
+    }
+    boundaryStack.push(inst)
+    walk(out, `${at}/${name}`)
+    boundaryStack.pop()
+    return
+  }
   if (typeof node.type === 'function') {
     const name = node.type.name || 'Anon'
     path = `${at}#${name}`
@@ -543,6 +595,12 @@ function walk(node, at) {
       out = node.type({ ...node.props, children: node.children })
     } catch (e) {
       texts.push(`[RENDER ERROR ${name}: ${e.message}]`)
+      // 交给最近的错误边界：下一轮它会画兜底卡片，而不是把整棵树拆掉。
+      const boundary = boundaryStack[boundaryStack.length - 1]
+      if (boundary) {
+        boundary.__pendingError = e
+        dirty = true
+      }
       return
     }
     walk(out, `${at}/${name}`)
@@ -765,6 +823,7 @@ deliveryOverride = null
 // 读到原始界面。
 async function cleanRemount() {
   hookSlots.clear()
+  classInstances.clear()
   renderOnce()
   await settle()
   await settle()
@@ -1524,6 +1583,7 @@ function withNarrow(fn) {
   }
   // 清空 hook 槽位才算真正重挂：否则 useState 会复用上一次的 narrow=false。
   hookSlots.clear()
+  classInstances.clear()
   try {
     return fn()
   } finally {
@@ -1670,6 +1730,7 @@ async function sendAndReadEcho(opts = {}) {
   // 每条检查都从干净的挂载开始：上一条检查留下的「还没落地」的回显会累加到
   // 这一条里，让「失败时不该有转圈」这类断言读到别人的转圈。
   hookSlots.clear()
+  classInstances.clear()
   renderOnce()
   await settle()
   await settle()
@@ -1703,6 +1764,7 @@ function selectSession(n) {
 // 而「自动选中」正是在 effect 里做的，少了这一步就等于什么都没重建。
 async function reopen() {
   hookSlots.clear()
+  classInstances.clear()
   renderOnce()
   await settle()
 }
@@ -1754,6 +1816,114 @@ async function last_session_is_written() {
 function composer_is_card() {
   return cardFound
 }
+
+// ── 白屏防护 ──────────────────────────────────────────────────────────────────
+// 宿主没有给插件页准备错误边界：我们这边渲染抛一次，整棵 React 树就被拆掉，
+// 用户看到的是整页白屏，只能重新连接。这两组检查钉住「坏数据只坏一块」。
+function refreshButton() {
+  return clickables.find((b) => b.label === '刷新' || b.label === 'Refresh')
+}
+
+async function odd_payload_survives(mutate) {
+  const savedState = statePayload.data
+  const savedStatus = statusPayload.data
+  try {
+    mutate()
+    refreshButton()?.onClick?.()
+    await settle()
+    await settle()
+    return texts.filter((x) => String(x).startsWith('[RENDER ERROR')).length === 0
+  } finally {
+    statePayload.data = savedState
+    statusPayload.data = savedStatus
+    refreshButton()?.onClick?.()
+    await settle()
+  }
+}
+
+const oddPayloads = [
+  ['sessions is not an array', () => {
+    statePayload.data = { ...statePayload.data, sessions: 'nope' }
+  }],
+  ['a session is null', () => {
+    statePayload.data = { ...statePayload.data, sessions: [null, ...sessions] }
+  }],
+  ['counts is null', () => {
+    statePayload.data = { ...statePayload.data, counts: null }
+  }],
+  ['state data is null', () => {
+    statePayload.data = null
+  }],
+  ['transcript is not an array', () => {
+    statusPayload.data = { ...statusPayload.data, transcript: { a: 1 } }
+  }],
+  ['an entry is null', () => {
+    statusPayload.data = { ...statusPayload.data, transcript: [null, ...statusPayload.data.transcript] }
+  }],
+  ['entry text is not a string', () => {
+    statusPayload.data = { ...statusPayload.data, transcript: [{ role: 'agent', at: 1, text: { a: 1 } }] }
+  }],
+  ['entry images is a string', () => {
+    statusPayload.data = {
+      ...statusPayload.data,
+      transcript: [{ role: 'user', at: 1, text: 'x', images: 'nope' }],
+    }
+  }],
+  ['questions is a string', () => {
+    statusPayload.data = {
+      ...statusPayload.data,
+      transcript: [{ role: 'agent', at: 1, text: 'q', questions: 'nope' }],
+    }
+  }],
+  ['question options are objects', () => {
+    statusPayload.data = {
+      ...statusPayload.data,
+      questions: [{ title: '选一个', options: [{ label: 'A' }, { label: 'B' }] }],
+    }
+  }],
+  ['changed files contain null', () => {
+    statusPayload.data = {
+      ...statusPayload.data,
+      transcript: [{ role: 'agent', at: 1, text: 'x',
+        changes: { added: 1, deleted: 1, files: [null] } }],
+    }
+  }],
+  ['work entries are not an array', () => {
+    statusPayload.data = {
+      ...statusPayload.data,
+      transcript: [{ role: 'work', at: 1, entries: 5 }],
+    }
+  }],
+]
+for (const [label, mutate] of oddPayloads) {
+  checks.push([`odd payload does not crash the page: ${label}`, await odd_payload_survives(mutate)])
+}
+
+// 兜底：真的抛错了，页面必须画出一张能点的卡片，而不是白屏。
+poisonKey = 'page.counts'
+refreshButton()?.onClick?.()
+await settle()
+await settle()
+const crashCardShown = texts.some((x) => String(x).includes('这个面板出错了'))
+const crashReasonShown = texts.some((x) => String(x).includes('poisoned page.counts'))
+checks.push(['a crashing render shows a card instead of a blank page', crashCardShown])
+checks.push(['the crash card names the error', crashReasonShown])
+poisonKey = null
+// 兜底卡片上的按钮没有 aria-label，文字在子节点里。
+const retryAfterCrash = clickables.find(
+  (b) => b.cls.includes('cxm-btn') && (nodeText(b.node).trim() === '重试' || nodeText(b.node).trim() === 'Retry'),
+)
+retryAfterCrash?.onClick?.()
+await settle()
+await settle()
+const recovered = !texts.some((x) => String(x).includes('这个面板出错了'))
+  && clickables.some((b) => b.cls.includes('cxm-row'))
+checks.push(['retry after a crash redraws the panel', recovered])
+
+// 侧边栏那个图标也挂在宿主的树里，同样得包在边界里。
+const sidebarTree = regs.find((r) => r.o.name === 'sidebar.panellist')?.c({ size: 16, active: false })
+checks.push(['the sidebar glyph is wrapped in the same boundary',
+  sidebarTree?.type?.name === 'PanelBoundary'])
 
 let bad = 0
 for (const [name, ok] of checks) { console.log((ok ? 'PASS ' : 'FAIL ') + name); if (!ok) bad += 1 }

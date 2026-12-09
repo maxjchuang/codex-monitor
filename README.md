@@ -166,6 +166,11 @@ garbage, and are stripped at read time if an old one is still around.
   which looked like “I sent work and the task stopped by itself”.
 - **Polling** — every 5s while something is running or you are typing, otherwise every 30s; paused
   while the tab is hidden, aborted on unmount.
+- **A bad payload cannot blank the page.** Plugin pages render inside the host's own React tree, so
+  a single uncaught render error unmounts the whole app and leaves a white screen until you
+  reconnect. The page and the sidebar icon now sit inside an error boundary, and every payload
+  field is normalised before it is used: a shape the backend never sends shows a small card with
+  the error and a Retry button instead of taking the page down.
 - **One page of history, not all of it.** A long session is 200 items and 590KB of JSON; the page
   only needs the last screenful, and the rest arrives when you scroll up. The first open now asks
   for 12 entries (7KB) instead of everything (228KB) — and the server's resident process is warmed
@@ -258,7 +263,7 @@ this path: they go through `codex queue`.
 
 ```bash
 python3 -m unittest discover -s tests -v      # 192 tests, no Codex needed
-cd plugin && node verify-ui.mjs               # 114 render/structure checks
+cd plugin && node verify-ui.mjs               # 130 render/structure checks
 cd plugin && node verify-markdown.mjs         # 30 Markdown checks
 cd plugin && node verify-host.mjs             # 17 host-route checks (needs real Codex data)
 cd plugin && node preview.mjs /tmp/panel.png  # render the page from a fixture payload

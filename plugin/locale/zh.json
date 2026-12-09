@@ -10,6 +10,8 @@
   "page.refresh": "刷新",
   "page.empty": "没读到 Codex 会话。请确认 ~/.codex 存在，且桌面版至少跑过一次。",
   "page.errorTitle": "读取 Codex 状态失败",
+  "page.crashTitle": "这个面板出错了",
+  "page.crashHint": "只是面板没画出来，会话还在 Codex 里，没有丢。点「重试」重画一遍。",
   "page.retry": "重试",
   "page.pythonMissing": "这台机器上找不到 python3。请把路径设到 CODEX_MONITOR_PYTHON 后重新加载插件。",
   "page.counts": "{total} 个会话 · {running} 正在跑 · {waiting} 等你回复",

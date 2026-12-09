@@ -50,6 +50,8 @@ window.__ModuleLoader__.load({
       'page.refresh': '刷新',
       'page.empty': '没读到 Codex 会话。请确认 ~/.codex 存在，且桌面版至少跑过一次。',
       'page.errorTitle': '读取 Codex 状态失败',
+      'page.crashTitle': '这个面板出错了',
+      'page.crashHint': '只是面板没画出来，会话还在 Codex 里，没有丢。点「重试」重画一遍。',
       'page.retry': '重试',
       'page.pythonMissing': '这台机器上找不到 python3。请把路径设到 CODEX_MONITOR_PYTHON 后重新加载插件。',
       'page.counts': '{total} 个会话 · {running} 正在跑 · {waiting} 等你回复',
@@ -171,6 +173,8 @@ window.__ModuleLoader__.load({
       'page.refresh': 'Refresh',
       'page.empty': 'No Codex sessions found. Check that ~/.codex exists and the desktop app has run at least once.',
       'page.errorTitle': 'Could not read Codex state',
+      'page.crashTitle': 'This panel hit an error',
+      'page.crashHint': 'Only the panel failed to render — your sessions are still in Codex. Tap Retry to redraw it.',
       'page.retry': 'Retry',
       'page.pythonMissing': 'python3 was not found. Set CODEX_MONITOR_PYTHON to its path and reload the plugin.',
       'page.counts': '{total} sessions · {running} running · {waiting} waiting',
@@ -419,6 +423,23 @@ window.__ModuleLoader__.load({
       if (n < 1000) return String(n)
       if (n < 1e6) return `${scaled(n / 1000)}K`
       return `${scaled(n / 1e6)}M`
+    }
+
+    /**
+     * 渲染层不假设任何字段的类型。后端是我们自己写的，但 Codex 的 JSONL 格式会变、
+     * 请求也可能只回来一半；以前只要有一个字段形状不对，宿主那棵树就会整棵被拆掉，
+     * 表现是整页白屏，只能重新连接。所有从网络来的数据都先过这一层。
+     */
+    const asArray = (value) => (Array.isArray(value) ? value : [])
+    const asObjects = (value) => asArray(value).filter((item) => item !== null && typeof item === 'object')
+    const asText = (value) => {
+      if (typeof value === 'string') return value
+      if (value === null || value === undefined) return ''
+      return String(value)
+    }
+    const asNumber = (value) => {
+      const n = Number(value)
+      return Number.isFinite(n) ? n : 0
     }
 
     // ── styles ──────────────────────────────────────────────────────────────
@@ -1226,6 +1247,12 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
   text-align:center;line-height:1.7;padding:24px}
 .cxm-skel{height:44px;border-radius:var(--dsw-radius-md);margin:6px 2px;
   background:var(--dsw-alias-bg-skeleton)}
+/* 渲染出错时的兜底卡片：把整页白屏换成这一块，还能原地重试。 */
+.cxm-crash-title{color:var(--dsw-alias-label-primary);font-size:14px;font-weight:600}
+.cxm-crash-msg{max-width:min(100%,520px);color:var(--dsw-alias-label-secondary);
+  font-family:var(--ds-font-family-code);font-size:12px;line-height:1.6;
+  word-break:break-word;margin-top:2px}
+.cxm-crash-hint{max-width:min(100%,520px);margin-top:2px}
 .cxm-badge{position:absolute;top:-2px;right:-3px;width:8px;height:8px;border-radius:50%;
   background:var(--dsw-alias-state-warn-primary);
   box-shadow:0 0 0 1.5px var(--dsw-alias-bg-base)}
@@ -1671,20 +1698,20 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
     const COLLAPSED_FILE_ROWS = 4
     function ChangedFiles({ t, changes, cwd }) {
       const [open, setOpen] = useState(false)
-      const files = changes?.files ?? []
+      const files = asObjects(changes?.files)
       if (files.length === 0) return null
       const single = files.length === 1 ? files[0] : null
       // 只有一行时整张卡片就是这个文件本身，不再列清单（DSH 的 data-single）。
       const foldable = files.length > COLLAPSED_FILE_ROWS
       const rows = foldable && !open ? files.slice(0, COLLAPSED_FILE_ROWS) : files
       const title = single
-        ? t('changes.singleTitle', { name: baseName(single.path) })
+        ? t('changes.singleTitle', { name: baseName(asText(single.path)) })
         : t('changes.title', { count: files.length })
       const counts = h(
         'span',
         { className: 'cxm-files-counts' },
-        h('span', { className: 'cxm-files-added' }, `+${changes.added}`),
-        h('span', { className: 'cxm-files-deleted' }, `-${changes.deleted}`),
+        h('span', { className: 'cxm-files-added' }, `+${asNumber(changes.added)}`),
+        h('span', { className: 'cxm-files-deleted' }, `-${asNumber(changes.deleted)}`),
       )
       // DSH 的表头是按钮，点了打开本轮改动的对比视图。插件没有那个侧边栏，
       // 所以这里退一步：同一个位置、同一套样式，点它展开/收起文件清单。
@@ -1741,13 +1768,13 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
                   { key: index },
                   h(
                     'div',
-                    { className: 'cxm-files-row', title: file.path },
-                    h('span', { className: 'cxm-files-path' }, displayPath(cwd, file.path)),
+                    { className: 'cxm-files-row', title: asText(file.path) },
+                    h('span', { className: 'cxm-files-path' }, displayPath(cwd, asText(file.path))),
                     h(
                       'span',
                       { className: 'cxm-files-rowcounts' },
-                      h('span', { className: 'cxm-files-added' }, `+${file.added}`),
-                      h('span', { className: 'cxm-files-deleted' }, `-${file.deleted}`),
+                      h('span', { className: 'cxm-files-added' }, `+${asNumber(file.added)}`),
+                      h('span', { className: 'cxm-files-deleted' }, `-${asNumber(file.deleted)}`),
                     ),
                   ),
                 ),
@@ -2307,7 +2334,20 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
       const fileRef = useRef(null)
       const wrapRef = useRef(null)
 
-      const options = (questions ?? []).flatMap((q) => q.options ?? [])
+      // 选项是给人点的按钮。Codex 一直给字符串，但换成一个对象就会把整页带崩，
+      // 所以这里既兼容对象也丢掉认不出来的值。
+      const optionLabel = (option) => {
+        if (typeof option === 'string') return option
+        if (typeof option === 'number') return String(option)
+        if (option && typeof option === 'object') {
+          return asText(option.label ?? option.title ?? option.value ?? option.text ?? '')
+        }
+        return ''
+      }
+      const options = asObjects(questions)
+        .flatMap((q) => asArray(q.options))
+        .map(optionLabel)
+        .filter((label) => label !== '')
       // 会话被桌面端占着时只能走 codex queue 送文本，模型由它决定 —— 选择器只读，
       // 点了会说清楚原因，而不是画一个按不动的箭头。
       const canModel = dispatch !== 'queue' && dispatch !== 'busy'
@@ -2315,7 +2355,8 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
         model: choice?.model ?? model ?? null,
         effort: choice?.effort ?? effort ?? null,
       }
-      const nameOf = (id) => (catalog?.models ?? []).find((m) => m.id === id)?.name ?? id
+      const catalogModels = asObjects(catalog?.models)
+      const nameOf = (id) => catalogModels.find((m) => m.id === id)?.name ?? id
       const effortLabel = (value) => (EFFORT_KEY[value] ? t(EFFORT_KEY[value]) : String(value ?? ''))
       const modelLabel = current.model
         ? [nameOf(current.model), current.effort ? effortLabel(current.effort) : null]
@@ -2325,13 +2366,14 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
       // 老会话可能没记模型（model 列为空）。那时仍然要能换模型——显示一个「选模型」
       // 的入口，而不是把整个键藏起来；藏起来等于这些会话永远换不了模型。
       const chipLabel = modelLabel ?? (canModel ? t('model.choose') : null)
-      const knownModel = (id) => (catalog?.models ?? []).some((entry) => entry.id === id)
+      const knownModel = (id) => catalogModels.some((entry) => entry.id === id)
       // 会话报的模型 id 还没进目录（或者目录还没回来）时，档位按默认模型那一组画：
       // 总比一个档位都不显示强。
-      const currentEfforts =
-        (catalog?.models ?? []).find((entry) => entry.id === current.model)?.efforts
-        ?? (catalog?.models ?? []).find((entry) => entry.default)?.efforts
-        ?? []
+      const currentEfforts = asArray(
+        catalogModels.find((entry) => entry.id === current.model)?.efforts
+        ?? catalogModels.find((entry) => entry.default)?.efforts
+        ?? [],
+      )
 
       // 一挂载就把目录取回来，标签才显示得出模型名。
       useEffect(() => {
@@ -3025,7 +3067,7 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
       const [zoom, setZoom] = useState(null)
       // 折叠块里也可能有指向本机文件的链接，点开同样要能预览。
       const [preview, setPreview] = useState(null)
-      const rows = entry.entries ?? []
+      const rows = asObjects(entry.entries)
       const time = elapsed(entry.durationMs)
       const label = time ? t('work.elapsed', { time }) : t('work.steps', { n: rows.length })
       return h(
@@ -3052,8 +3094,8 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
                   ? h(
                       'div',
                       { key: index, className: 'cxm-action' },
-                      h('b', null, row.label),
-                      h('span', { className: 'cxm-cmd', title: row.text }, row.text),
+                      h('b', null, asText(row.label)),
+                      h('span', { className: 'cxm-cmd', title: asText(row.text) }, asText(row.text)),
                       (row.count ?? 1) > 1
                         ? h('span', { className: 'cxm-run' }, t('chat.actionRun', { n: row.count }))
                         : null,
@@ -3061,7 +3103,7 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
                   : h(
                       'div',
                       { key: index, className: 'cxm-work-say' },
-                      renderMarkdown(row.text, h, 'agent', setZoom, setPreview),
+                      renderMarkdown(asText(row.text), h, 'agent', setZoom, setPreview),
                     ),
               ),
             )
@@ -3107,18 +3149,23 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
         const timer = setTimeout(() => setCopied(false), 1600)
         return () => clearTimeout(timer)
       }, [copied])
+      // 不是对象就当这条不存在。挡在 hook 之后，避免 hook 数量在两次渲染间变来变去。
+      if (!entry || typeof entry !== 'object') return null
+      const text = asText(entry.text)
+      const shots = asArray(entry.images).filter((src) => typeof src === 'string')
+      const asks = asObjects(entry.questions)
       if (entry.role === 'work') return h(WorkBlock, { t, entry })
       if (entry.role === 'action') {
-        const run = entry.count ?? 1
+        const run = asNumber(entry.count) || 1
         return h(
           'div',
           { className: 'cxm-action' },
-          h('b', null, entry.label),
-          h('span', { className: 'cxm-cmd', title: entry.text }, entry.text),
+          h('b', null, asText(entry.label)),
+          h('span', { className: 'cxm-cmd', title: text }, text),
           run > 1
             ? h(
                 'span',
-                { className: 'cxm-run', title: `${entry.lastLabel ?? ''} ${entry.lastText ?? ''}`.trim() },
+                { className: 'cxm-run', title: `${asText(entry.lastLabel)} ${asText(entry.lastText)}`.trim() },
                 t('chat.actionRun', { n: run }),
               )
             : null,
@@ -3136,11 +3183,11 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
           'data-echo': echo ? (echo === 'failed' ? 'failed' : 'true') : undefined,
         },
         // 图放在气泡外面，和 DSH 一样单独成一行：气泡有内边距，塞进去会贴边。
-        (entry.images ?? []).length > 0
+        shots.length > 0
           ? h(
               'div',
               { className: 'cxm-shots' },
-              (entry.images ?? []).map((src, index) =>
+              shots.map((src, index) =>
             h('img', {
               key: index,
               className: 'cxm-shot',
@@ -3160,26 +3207,26 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
               ),
             )
           : null,
-        entry.text || !mine
+        text || !mine
           ? h(
               'div',
               { className: 'cxm-bubble' },
               // Codex replies in Markdown; the user's own text stays literal, since it is
               // whatever they typed and reinterpreting it as markup would be surprising.
-              entry.text
+              text
                 ? mine
-                  ? entry.text
-                  : renderMarkdown(entry.text, h, 'agent', setZoom, setPreview)
+                  ? text
+                  : renderMarkdown(text, h, 'agent', setZoom, setPreview)
                 : null,
             )
           : null,
-        entry.questions && entry.questions.length > 0
+        asks.length > 0
           ? h(
               'div',
               { className: 'cxm-ask-block' },
               h('div', { className: 'cxm-ask-title' }, t('chat.askingYou')),
-              entry.questions.map((q, index) =>
-                h('div', { key: index, className: 'cxm-ask-q' }, q.title ?? q.question ?? ''),
+              asks.map((q, index) =>
+                h('div', { key: index, className: 'cxm-ask-q' }, asText(q.title ?? q.question ?? '')),
               ),
             )
           : null,
@@ -3195,7 +3242,7 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
           : null,
         // 答复末尾那排操作：DSH 是 copy + 反馈 + 分支 + 时间。插件能真做的只有
         // 复制，所以只放这一个 —— 摆一排点了没反应的按钮比少几个更糟。
-        !mine && entry.text
+        !mine && text
           ? h(
               'div',
               { className: 'cxm-actions', 'data-clock': 'end' },
@@ -3359,7 +3406,7 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
       // 事件，那不是用户滚上去的，不该为它去取上一页。
       const lastTop = useRef(null)
 
-      const fresh = detail?.transcript ?? []
+      const fresh = asObjects(detail?.transcript)
       // pushEcho 是在回调里读历史的，闭包里那份可能已经过期，用 ref 拿最新的。
       const freshRef = useRef(fresh)
       freshRef.current = fresh
@@ -3714,7 +3761,13 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
       }, [])
 
       const data = snapshot.data
-      const sessions = data?.sessions ?? []
+      const sessions = asObjects(data?.sessions)
+      // 计数一律走本地规整过的值：后端偶尔会漏字段，直接读 data.counts.x 就会白屏。
+      const counts = {
+        total: asNumber(data?.counts?.total),
+        running: asNumber(data?.counts?.running),
+        waiting: asNumber(data?.counts?.waiting),
+      }
       const selected = sessions.find((s) => s.id === selectedId) ?? null
 
       // 打开面板时回到上次看的那个会话；没有记录、或者那个会话已经不在了
@@ -3748,8 +3801,7 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
         }
       }, [])
 
-      const busy =
-        (data?.counts?.running ?? 0) > 0 || (data?.counts?.waiting ?? 0) > 0
+      const busy = counts.running > 0 || counts.waiting > 0
 
       // Poll the open conversation on its own cadence, and only while the tab is visible.
       useEffect(() => {
@@ -3922,13 +3974,7 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
             h(
               'div',
               { className: 'cxm-list-counts' },
-              data
-                ? t('page.counts', {
-                    total: data.counts.total,
-                    running: data.counts.running,
-                    waiting: data.counts.waiting,
-                  })
-                : t('page.title'),
+              data ? t('page.counts', counts) : t('page.title'),
             ),
           ),
           h('div', { className: 'cxm-list-body' }, listBody()),
@@ -3976,9 +4022,72 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
     // keeps the bound translator available to both without threading it through props.
     const TranslationContext = React.createContext((key) => key)
 
+    // 最近一次渲染崩溃的信息。留在内存里，排查白屏时不用翻历史控制台。
+    let lastCrash = null
+
+    /**
+     * 插件页是挂在宿主自己的 React 树里的，我们这边抛一次错，宿主会把整棵树拆掉
+     * —— 用户看到的就是整页白屏，只能重新连接才好。所以所有渲染都包在这里：
+     * 出错只坏这一块，画一张卡片说明情况，点「重试」原地重画。
+     * 会话数据在 Codex 那边，重画只是重新取一遍，不会丢东西。
+     */
+    class PanelBoundary extends React.Component {
+      constructor(props) {
+        super(props)
+        this.state = { error: null }
+        this.retry = this.retry.bind(this)
+      }
+
+      static getDerivedStateFromError(error) {
+        return { error }
+      }
+
+      componentDidCatch(error, info) {
+        lastCrash = { message: asText(error?.message ?? error), at: Date.now() }
+        // 留一行日志：用户反馈白屏时，这行能直接定位到是哪一段渲染挂的。
+        console.error('[codex-monitor] render crashed:', error, info?.componentStack ?? '')
+      }
+
+      retry() {
+        this.setState({ error: null })
+        refreshNow()
+      }
+
+      render() {
+        if (this.state.error) {
+          const fallback = this.props.fallback
+          if (typeof fallback === 'function') return fallback(this.state.error, this.retry)
+          return h(CrashCard, { error: this.state.error, onRetry: this.retry })
+        }
+        return this.props.children
+      }
+    }
+
+    /** 兜底卡片：和读取失败那一屏同一个样式，用户不用重新连接。 */
+    function CrashCard({ error, onRetry }) {
+      const t = React.useContext(TranslationContext)
+      const message = asText(error?.message ?? error).slice(0, 240)
+      return h(
+        'div',
+        { className: 'cxm-page cxm-crash', role: 'alert' },
+        h(
+          'div',
+          { className: 'cxm-blank' },
+          h('div', { className: 'cxm-crash-title' }, t('page.crashTitle')),
+          message ? h('div', { className: 'cxm-crash-msg' }, message) : null,
+          h('div', { className: 'cxm-crash-hint' }, t('page.crashHint')),
+          h(
+            'button',
+            { type: 'button', className: 'cxm-btn', style: { marginTop: 10 }, onClick: onRetry },
+            t('page.retry'),
+          ),
+        ),
+      )
+    }
+
     function SidebarEntry({ size = 16, active = false }) {
       const snapshot = useSnapshot()
-      const waiting = snapshot.data?.counts?.waiting ?? 0
+      const waiting = asNumber(snapshot.data?.counts?.waiting)
       return h(CodexGlyph, { size, active, waiting: waiting > 0 })
     }
 
@@ -4039,12 +4148,32 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
                 id: PANEL_ID,
                 order: 12,
                 locale: NS,
-                label: () =>
-                  (monitor.get().data?.counts?.waiting ?? 0) > 0
-                    ? t('panel.labelWaiting', { n: monitor.get().data.counts.waiting })
-                    : t('panel.label'),
+                // 这个回调跑在宿主的侧边栏里，抛一次就会把整个应用拆掉。
+                // 快照只读一次（两次读之间可能刚好被置空），并且全程不假设形状。
+                label: () => {
+                  try {
+                    const waiting = asNumber(monitor.get()?.data?.counts?.waiting)
+                    return waiting > 0 ? t('panel.labelWaiting', { n: waiting }) : t('panel.label')
+                  } catch {
+                    return t('panel.label')
+                  }
+                },
               },
-              SidebarEntry,
+              // 侧边栏这个图标也会跟着整棵树一起画，崩了同样白屏；
+              // 兜底就是不带角标的图标，信息少一点，但页面还在。
+              (props) =>
+                h(
+                  PanelBoundary,
+                  {
+                    fallback: () =>
+                      h(CodexGlyph, {
+                        size: props?.size ?? 16,
+                        active: props?.active === true,
+                        waiting: false,
+                      }),
+                  },
+                  h(SidebarEntry, props ?? {}),
+                ),
             ),
           'codex-monitor: sidebar entry',
         )
@@ -4054,7 +4183,11 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
             ctx.slots.register(
               { name: 'main', key: PANEL_ID, locale: NS },
               () =>
-                h(TranslationContext.Provider, { value: t }, h(MonitorPage, null)),
+                h(
+                  TranslationContext.Provider,
+                  { value: t },
+                  h(PanelBoundary, null, h(MonitorPage, null)),
+                ),
             ),
           'codex-monitor: page',
         )
