@@ -26,6 +26,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import urllib.parse
 import time
@@ -497,11 +498,12 @@ def _preview_candidates(text):
     return [(match.group("path"), int(match.group("line"))), (raw, None)]
 
 
-def file_preview(text):
+def file_preview(text, page=None):
     """把消息里的本机路径读成前端能显示的东西。
 
-    kind 是 image / text / dir / binary / missing / denied。失败也带 path 和
-    kind，前端才能说清楚是「文件没了」还是「不在允许的目录里」，而不是一片空白。
+    kind 是 image / text / dir / pdf / pdfPage / html / binary / missing / denied。
+    失败也带 path 和 kind，前端才能说清楚是「文件没了」还是「不在允许的目录里」，
+    而不是一片空白。PDF 带 page（从 1 开始）时只画那一页，前端按需一页页取。
     """
     candidates = _preview_candidates(text)
     target, line = None, candidates[0][1]
@@ -526,6 +528,11 @@ def file_preview(text):
         return _preview_dir(target, line)
 
     suffix = os.path.splitext(target)[1].lower()
+    if suffix in PREVIEW_PDF_SUFFIXES:
+        return _preview_pdf(target, line, size, page)
+    if suffix in PREVIEW_HTML_SUFFIXES:
+        return _preview_html(target, line, size)
+
     mime = mimetypes.guess_type(target)[0] or ""
     if suffix in PREVIEW_IMAGE_SUFFIXES and 0 < size <= PREVIEW_IMAGE_MAX_BYTES:
         url = _preview_image_url(target, mtime)
@@ -589,6 +596,409 @@ def _preview_image_url(path, mtime):
         _PREVIEW_IMAGE_CACHE.clear()
     _PREVIEW_IMAGE_CACHE[key] = url
     return url
+
+
+# ── PDF 和 HTML：面板里直接看，不用跳出去 ──────────────────────────────────
+# 桌面 Chrome 自己就能显示 PDF，但手机上的 WebView 不能；两边要看到同一个东西，
+# 就在服务端把页面画成 PNG，前端只负责按页贴图。macOS 自带 PDFKit，不用装 poppler。
+PREVIEW_PDF_SUFFIXES = (".pdf",)
+PREVIEW_PDF_MAX_BYTES = 80 * 1024 * 1024
+# 1400 像素宽：手机上先铺满再点开放大，够看清正文。
+PREVIEW_PDF_PAGE_WIDTH = 1400
+# 存 JPEG 而不是 PNG：同一页文字，PNG 要 1.4MB，JPEG(q0.82) 只有 ~240KB——
+# 手机上走中继时这个差别是「等一下」和「卡住」的区别。PDF 页面本身是白底，
+# PDFKit 的缩略图也按白底合成，所以不需要再处理透明通道。
+PREVIEW_PDF_PAGE_QUALITY = 0.82
+PREVIEW_PDF_TIMEOUT = 30
+_PREVIEW_PDF_INFO_CACHE = {}
+_PREVIEW_PDF_CACHE_DIR = os.path.join(tempfile.gettempdir(), "codex-monitor-pdf")
+_PREVIEW_PDF_PAGE_META = {}
+
+# 一个极小的 JXA 脚本：PDFKit 打开文档、数页数、把某一页画成 PNG。
+# 写在临时目录里而不是单独发一个文件，插件保持「拷过去就能用」。
+_PDF_RENDER_JS = r"""
+ObjC.import('Foundation')
+ObjC.import('AppKit')
+ObjC.import('PDFKit')
+function run(argv) {
+  var mode = argv[0]
+  var path = argv[1]
+  var doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(path))
+  if (!doc || doc.isNil()) return JSON.stringify({ ok: false, error: 'cannot open pdf' })
+  var pages = Number(doc.pageCount)
+  if (mode === 'info') return JSON.stringify({ ok: true, pages: pages })
+  var index = Number(argv[2] || 0)
+  var width = Number(argv[3] || 1400)
+  var out = argv[4]
+  if (!(index >= 0 && index < pages)) return JSON.stringify({ ok: false, error: 'page out of range', pages: pages })
+  var page = doc.pageAtIndex(index)
+  var box = page.boundsForBox($.kPDFDisplayBoxMediaBox)
+  var scale = width / Number(box.size.width)
+  var image = page.thumbnailOfSizeForBox($.NSMakeSize(width, Number(box.size.height) * scale), $.kPDFDisplayBoxMediaBox)
+  var rep = $.NSBitmapImageRep.alloc.initWithCGImage(image.CGImage)
+  var props = $({ NSImageCompressionFactor: Number(argv[5] || 0.82) })
+  var data = rep.representationUsingTypeProperties($.NSBitmapImageFileTypeJPEG, props)
+  var wrote = data.writeToFileAtomically(out, true)
+  return JSON.stringify({ ok: !!wrote, pages: pages, width: Number(rep.pixelsWide), height: Number(rep.pixelsHigh) })
+}
+"""
+
+# HTML 里引用的本地资源要内联成 data URL：预览是一个沙箱 iframe（不透明源），
+# 它发出去的请求带不上 DSH 的登录 cookie，相对路径更是没有意义。
+PREVIEW_HTML_SUFFIXES = (".html", ".htm", ".xhtml")
+PREVIEW_HTML_MAX_BYTES = 4 * 1024 * 1024
+# 内联资源的总预算：再大就该用浏览器打开原文件了，别把整页 JSON 撑爆。
+PREVIEW_HTML_ASSET_BUDGET = 12 * 1024 * 1024
+PREVIEW_HTML_ASSET_MAX_BYTES = 8 * 1024 * 1024
+# data:/http(s):/# 这些不用内联；file:// 要换成路径，所以不在这里拦。
+_HTML_URL_ABSOLUTE = re.compile(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//|#)", re.I)
+_HTML_CSS_URL = re.compile(r"url\(\s*(['\"]?)([^'\")]+)\1\s*\)", re.I)
+_HTML_TAG = re.compile(r"<(link|script|img|style)\b([^>]*)>", re.I | re.S)
+_HTML_ATTR = r"""\b{name}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"""
+_HTML_SCRIPT_BODY = re.compile(r"(<script\b[^>]*>)(.*?)(</script\s*>)", re.I | re.S)
+_HTML_STYLE_BODY = re.compile(r"(<style\b[^>]*>)(.*?)(</style\s*>)", re.I | re.S)
+_HTML_STYLE_ATTR = re.compile(r"""(\bstyle\s*=\s*)(?:"([^"]*)"|'([^']*)')""", re.I)
+# 只内联网页自己的零件：图片、脚本、样式、字体。别的类型（PDF、表格、密钥文件…）
+# 一律不读——HTML 是不可信输入，不能让它把同目录里的别的文件也塞进页面再传出去。
+_HTML_IMAGE_MIMES = ("image/",)
+_HTML_FONT_MIMES = ("font/", "application/font", "application/vnd.ms-fontobject",
+                    "application/x-font")
+_HTML_SCRIPT_MIMES = {"text/javascript", "application/javascript", "application/ecmascript",
+                      "text/ecmascript", "module"}
+_HTML_STYLE_MIMES = {"text/css", "text/x-css"}
+_HTML_IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".avif",
+                        ".ico")
+_HTML_SCRIPT_SUFFIXES = (".js", ".mjs", ".cjs")
+_HTML_STYLE_SUFFIXES = (".css",)
+_HTML_FONT_SUFFIXES = (".woff", ".woff2", ".ttf", ".otf", ".eot")
+
+
+def _html_attr(attrs, name):
+    match = re.search(_HTML_ATTR.format(name=name), attrs or "", re.I)
+    if not match:
+        return None
+    return next((group for group in match.groups() if group is not None), "")
+
+
+def _html_set_attr(tag, name, value):
+    """把一个属性换成新值；没有就补在标签末尾（保留原来的引号风格）。"""
+    pattern = re.compile(_HTML_ATTR.format(name=name), re.I)
+    quoted = '"' + value.replace('"', "&quot;") + '"'
+    if pattern.search(tag):
+        return pattern.sub(lambda _m: f'{name}={quoted}', tag, count=1)
+    head = re.match(r"<([a-zA-Z0-9]+)", tag)
+    if not head:
+        return tag
+    return tag[: head.end()] + f" {name}={quoted}" + tag[head.end():]
+
+
+def _html_local_path(url, base_dir):
+    """HTML 里的一个引用 → 可内联的本机绝对路径；外部链接返回 None。
+
+    只认 HTML 自己所在目录树里的文件（导出网页的 css/图片/字体都在那一层）：
+    HTML 是不可信输入，放开到整个白名单目录就等于「一份别人给的网页能把家里
+    任意文件读出来再发走」。
+    """
+    raw = (url or "").strip().strip("\"'")
+    if not raw:
+        return None
+    if raw.lower().startswith("file://"):
+        raw = urllib.parse.unquote(raw[len("file://"):])
+    elif _HTML_URL_ABSOLUTE.match(raw):
+        return None
+    raw = urllib.parse.unquote(raw.split("#", 1)[0].split("?", 1)[0])
+    if not raw:
+        return None
+    path = raw if os.path.isabs(raw) else os.path.join(base_dir, raw)
+    try:
+        real = os.path.realpath(path)
+    except OSError:
+        return None
+    if not os.path.isfile(real) or not _preview_root_allows(real):
+        return None
+    if not (real == base_dir or real.startswith(base_dir + os.sep)):
+        return None
+    return real
+
+
+def _html_asset_mime(real):
+    return (mimetypes.guess_type(real)[0] or "").lower()
+
+
+def _html_asset_allowed(real, suffixes, mimes):
+    """按后缀或 MIME 判断这个文件是不是网页零件——两道都要对得上才读。"""
+    suffix = os.path.splitext(real)[1].lower()
+    mime = _html_asset_mime(real)
+    if suffix in suffixes:
+        return True
+    if mime and any(mime == item or mime.startswith(item) for item in mimes):
+        return True
+    return False
+
+
+class _HtmlBudget:
+    def __init__(self):
+        self.left = PREVIEW_HTML_ASSET_BUDGET
+        self.assets = 0
+        self.dropped = 0
+
+    def take(self, real, suffixes=(), mimes=()):
+        if suffixes or mimes:
+            if not _html_asset_allowed(real, suffixes, mimes):
+                self.dropped += 1
+                return None
+        try:
+            size = os.path.getsize(real)
+        except OSError:
+            return None
+        if size <= 0 or size > PREVIEW_HTML_ASSET_MAX_BYTES or size > self.left:
+            return None
+        try:
+            with open(real, "rb") as handle:
+                raw = handle.read(size)
+        except OSError:
+            return None
+        self.left -= len(raw)
+        self.assets += 1
+        return raw
+
+
+def _html_data_url(real, budget, suffixes=(), mimes=()):
+    raw = budget.take(real, suffixes, mimes)
+    if raw is None:
+        return None
+    mime = mimetypes.guess_type(real)[0] or "application/octet-stream"
+    return f"data:{mime};base64,{base64.b64encode(raw).decode()}"
+
+
+def _html_inline_css(css, base_dir, budget):
+    def swap(match):
+        real = _html_local_path(match.group(2), base_dir)
+        if real is None:
+            return match.group(0)
+        data = _html_data_url(real, budget,
+                              _HTML_IMAGE_SUFFIXES + _HTML_FONT_SUFFIXES,
+                              _HTML_IMAGE_MIMES + _HTML_FONT_MIMES)
+        return f"url({data})" if data else match.group(0)
+
+    return _HTML_CSS_URL.sub(swap, css)
+
+
+def _html_inline_assets(html, base_dir):
+    """把 HTML 引用的本地 CSS/JS/图片内联进来，得到一个自包含的文档。"""
+    budget = _HtmlBudget()
+
+    def style_body(match):
+        return match.group(1) + _html_inline_css(match.group(2), base_dir, budget) + match.group(3)
+
+    def script_body(match):
+        open_tag = match.group(1)
+        src = _html_attr(open_tag, "src")
+        if not src:
+            return match.group(0)
+        real = _html_local_path(src, base_dir)
+        raw = budget.take(real, _HTML_SCRIPT_SUFFIXES, _HTML_SCRIPT_MIMES) if real else None
+        if raw is None:
+            budget.dropped += 1
+            return match.group(0)
+        code = raw.decode("utf-8", "replace").replace("</script", "<\\/script")
+        return f"<script>{code}</script>"
+
+    def tag_body(match):
+        name, attrs = match.group(1).lower(), match.group(2)
+        tag = match.group(0)
+        if name == "link":
+            if "stylesheet" not in (_html_attr(attrs, "rel") or "").lower():
+                return tag
+            real = _html_local_path(_html_attr(attrs, "href"), base_dir)
+            raw = budget.take(real, _HTML_STYLE_SUFFIXES, _HTML_STYLE_MIMES) if real else None
+            if raw is None:
+                budget.dropped += 1
+                return tag
+            css = raw.decode("utf-8", "replace").replace("</style", "<\\/style")
+            return f"<style>{_html_inline_css(css, base_dir, budget)}</style>"
+        if name == "img":
+            real = _html_local_path(_html_attr(attrs, "src"), base_dir)
+            if real is None:
+                return tag
+            data = _html_data_url(real, budget, _HTML_IMAGE_SUFFIXES, _HTML_IMAGE_MIMES)
+            if data is None:
+                return tag
+            return _html_set_attr(tag, "src", data)
+        return tag
+
+    html = _HTML_STYLE_BODY.sub(style_body, html)
+    html = _HTML_TAG.sub(tag_body, html)
+
+    def style_attr(match):
+        quote = '"' if match.group(2) is not None else "'"
+        css = match.group(2) if match.group(2) is not None else match.group(3)
+        return f'{match.group(1)}{quote}{_html_inline_css(css, base_dir, budget)}{quote}'
+
+    html = _HTML_STYLE_ATTR.sub(style_attr, html)
+    # 外链脚本最后内联：上面几趟正则不该再去改一段刚拼进来的 JS 源码。
+    html = _HTML_SCRIPT_BODY.sub(script_body, html)
+    return html, budget
+
+
+def _preview_html(target, line, size):
+    try:
+        with open(target, "rb") as handle:
+            raw = handle.read(PREVIEW_HTML_MAX_BYTES + 1)
+    except OSError:
+        return {"ok": False, "kind": "denied", "path": target, "line": line}
+    if len(raw) > PREVIEW_HTML_MAX_BYTES:
+        return {"ok": True, "kind": "binary", "path": target, "line": line, "size": size,
+                "mime": "text/html"}
+    # 导出网页基本都是 UTF-8；坏字节用替换字符，别为了一次预览就报错。
+    text = raw.decode("utf-8", "replace")
+    html, budget = _html_inline_assets(text, os.path.dirname(target))
+    return {"ok": True, "kind": "html", "path": target, "line": line, "size": size,
+            "mime": "text/html", "html": html, "assets": budget.assets,
+            "dropped": budget.dropped}
+
+
+def _pdf_render_script():
+    path = os.path.join(tempfile.gettempdir(), "codex-monitor-pdf-render.js")
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            if handle.read() == _PDF_RENDER_JS:
+                return path
+    except OSError:
+        pass
+    try:
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(_PDF_RENDER_JS)
+    except OSError:
+        return None
+    return path
+
+
+def _pdf_run(args):
+    script = _pdf_render_script()
+    if script is None:
+        return None
+    try:
+        done = subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", script] + list(args),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              timeout=PREVIEW_PDF_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    out = (done.stdout or b"").decode("utf-8", "replace").strip()
+    if done.returncode != 0 or not out:
+        return None
+    try:
+        parsed = json.loads(out)
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _jpeg_size(raw):
+    """从 JPEG 的 SOF 段读出宽高——缓存命中时不用再问一次 PDFKit。"""
+    if len(raw) < 4 or raw[:2] != b"\xff\xd8":
+        return 0, 0
+    index = 2
+    while index + 9 < len(raw):
+        if raw[index] != 0xFF:
+            index += 1
+            continue
+        marker = raw[index + 1]
+        if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+                      0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+            height = int.from_bytes(raw[index + 5:index + 7], "big")
+            width = int.from_bytes(raw[index + 7:index + 9], "big")
+            return width, height
+        if marker in (0xD8, 0xD9) or 0xD0 <= marker <= 0xD7:
+            index += 2
+            continue
+        size = int.from_bytes(raw[index + 2:index + 4], "big")
+        if size < 2:
+            return 0, 0
+        index += 2 + size
+    return 0, 0
+
+
+def _pdf_cache_prune():
+    """画过的页面留在临时目录里，超过一天就清掉——点开过的 PDF 不会无限占地。"""
+    try:
+        cutoff = time.time() - 24 * 3600
+        for name in os.listdir(_PREVIEW_PDF_CACHE_DIR):
+            path = os.path.join(_PREVIEW_PDF_CACHE_DIR, name)
+            try:
+                if os.path.getmtime(path) < cutoff:
+                    os.remove(path)
+            except OSError:
+                continue
+    except OSError:
+        return
+
+
+def _preview_pdf(target, line, size, page=None):
+    """kind=pdf 只报页数；带 page（从 1 开始）时把那一页画成图片给前端。"""
+    try:
+        mtime = os.path.getmtime(target)
+    except OSError:
+        return {"ok": False, "kind": "missing", "path": target, "line": line}
+    if size > PREVIEW_PDF_MAX_BYTES:
+        # 超过上限：别让一次点击把 PDFKit 拖住，老老实实说看不了。
+        return {"ok": True, "kind": "pdfTooLarge", "path": target, "line": line,
+                "size": size, "mime": "application/pdf"}
+    key = (target, mtime, size)
+    info = _PREVIEW_PDF_INFO_CACHE.get(key)
+    if info is None:
+        info = _pdf_run(["info", target])
+        if not info or not info.get("ok"):
+            # 没有 PDFKit（或者文件坏了）：退回「不能预览」，别假装能看。
+            return {"ok": True, "kind": "binary", "path": target, "line": line, "size": size,
+                    "mime": "application/pdf"}
+        if len(_PREVIEW_PDF_INFO_CACHE) >= 32:
+            _PREVIEW_PDF_INFO_CACHE.clear()
+        _PREVIEW_PDF_INFO_CACHE[key] = info
+    pages = max(1, int(info.get("pages") or 1))
+    if page is None:
+        return {"ok": True, "kind": "pdf", "path": target, "line": line, "size": size,
+                "pages": pages, "mime": "application/pdf"}
+    try:
+        index = int(page) - 1
+    except (TypeError, ValueError):
+        index = 0
+    index = max(0, min(index, pages - 1))
+    digest = hashlib.sha1(
+        f"{target}\0{mtime}\0{size}\0{index}\0{PREVIEW_PDF_PAGE_WIDTH}"
+        f"\0jpg{PREVIEW_PDF_PAGE_QUALITY}".encode()
+    ).hexdigest()
+    cache_file = os.path.join(_PREVIEW_PDF_CACHE_DIR, digest + ".jpg")
+    width, height = _PREVIEW_PDF_PAGE_META.get(digest, (0, 0))
+    if not os.path.exists(cache_file):
+        try:
+            os.makedirs(_PREVIEW_PDF_CACHE_DIR, exist_ok=True)
+        except OSError:
+            pass
+        _pdf_cache_prune()
+        result = _pdf_run(["page", target, str(index), str(PREVIEW_PDF_PAGE_WIDTH), cache_file,
+                           str(PREVIEW_PDF_PAGE_QUALITY)])
+        if not result or not result.get("ok") or not os.path.exists(cache_file):
+            return {"ok": False, "kind": "pdfFailed", "path": target, "line": line,
+                    "page": index + 1, "pages": pages}
+        width, height = int(result.get("width") or 0), int(result.get("height") or 0)
+        if len(_PREVIEW_PDF_PAGE_META) >= 256:
+            _PREVIEW_PDF_PAGE_META.clear()
+        _PREVIEW_PDF_PAGE_META[digest] = (width, height)
+    try:
+        with open(cache_file, "rb") as handle:
+            raw = handle.read()
+    except OSError:
+        return {"ok": False, "kind": "pdfFailed", "path": target, "line": line,
+                "page": index + 1, "pages": pages}
+    if not width or not height:
+        width, height = _jpeg_size(raw)
+        _PREVIEW_PDF_PAGE_META[digest] = (width, height)
+    return {"ok": True, "kind": "pdfPage", "path": target, "line": line, "size": size,
+            "page": index + 1, "pages": pages, "width": width, "height": height,
+            "mime": "image/jpeg",
+            "dataUrl": f"data:image/jpeg;base64,{base64.b64encode(raw).decode()}"}
+
 
 
 # rollout 文件能有几十 MB（实测 46MB）。原来每找一张图就把整个文件读一遍，
@@ -2812,7 +3222,7 @@ def serve(port=0, host="127.0.0.1"):
                 if not target:
                     self._json({"ok": False, "error": "path required"}, 400)
                     return
-                self._json({"ok": True, "data": file_preview(target)})
+                self._json({"ok": True, "data": file_preview(target, payload.get("page"))})
                 return
 
             if path == "/codex-monitor/send":

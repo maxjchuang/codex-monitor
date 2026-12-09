@@ -13,6 +13,7 @@ import threading
 import time
 import fcntl
 import json
+import subprocess
 import unittest
 import urllib.request
 from unittest import mock
@@ -1104,6 +1105,129 @@ class FilePreviewTest(unittest.TestCase):
         out = c.file_preview(link)
         self.assertFalse(out["ok"])
         self.assertEqual(out["kind"], "denied")
+
+    # ── PDF / HTML：面板里直接看，不用跳出去 ────────────────────────────────
+    def make_pdf(self, name='doc.pdf', pages=3):
+        """本机没有 poppler/pdftk，用系统自带的 cupsfilter 从纯文本做一份真 PDF。"""
+        tool = '/usr/sbin/cupsfilter'
+        if not os.path.exists(tool):
+            self.skipTest('cupsfilter is not available')
+        body = '\f'.join(f'page {i}' for i in range(1, pages + 1))
+        src = self.write('src.txt', body)
+        out = self.path(name)
+        with open(out, 'wb') as handle:
+            done = subprocess.run([tool, '-m', 'application/pdf', src], stdout=handle,
+                                  stderr=subprocess.DEVNULL)
+        if done.returncode != 0 or os.path.getsize(out) < 100:
+            self.skipTest('cupsfilter could not build a pdf')
+        return out
+
+    def test_pdf_reports_page_count_first(self):
+        """第一次只问页数：前端拿到页数才能一页页取，不用一次拉几十 MB。"""
+        full = self.make_pdf(pages=2)
+        out = c.file_preview(full)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["kind"], "pdf")
+        self.assertEqual(out["pages"], 2)
+        self.assertNotIn("dataUrl", out)
+
+    def test_pdf_page_comes_back_as_a_jpeg(self):
+        full = self.make_pdf(pages=2)
+        out = c.file_preview(full, 2)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["kind"], "pdfPage")
+        self.assertEqual(out["page"], 2)
+        self.assertEqual(out["pages"], 2)
+        # JPEG 而不是 PNG：正文页 PNG 要 1.4MB，手机上根本传不动。
+        self.assertTrue(out["dataUrl"].startswith("data:image/jpeg;base64,"))
+        jpeg = base64.b64decode(out["dataUrl"].split(",", 1)[1])
+        self.assertEqual(jpeg[:2], b"\xff\xd8")
+        self.assertGreater(out["width"], 100)
+        self.assertGreater(out["height"], out["width"])
+
+    def test_pdf_page_number_is_clamped_to_the_document(self):
+        full = self.make_pdf(pages=2)
+        self.assertEqual(c.file_preview(full, 99)["page"], 2)
+        self.assertEqual(c.file_preview(full, 0)["page"], 1)
+
+    def test_a_broken_pdf_is_reported_not_dumped(self):
+        full = self.write("broken.pdf", b"%PDF-1.4\nthis is not really a pdf")
+        out = c.file_preview(full)
+        # PDFKit 打不开就退回「不能预览」；打不开某一页就说这一页画不出来。
+        self.assertIn(out["kind"], ("binary", "pdfFailed"))
+        self.assertNotIn("dataUrl", out)
+
+    def test_html_comes_back_with_its_assets_inlined(self):
+        """沙箱 iframe 是不透明源，相对路径和 cookie 都带不进去，只能内联。"""
+        self.write("a.css", "body{background:url(logo.png)}")
+        self.write("logo.png", b"\x89PNG\r\n\x1a\n" + b"0" * 32)
+        self.write("note.js", 'document.title = "hi"')
+        full = self.write("index.html", '<link rel="stylesheet" href="a.css">'
+                          '<script src="note.js"></script><img src="logo.png">')
+        out = c.file_preview(full)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["kind"], "html")
+        self.assertGreaterEqual(out["assets"], 3)
+        self.assertEqual(out["dropped"], 0)
+        self.assertIn("<style>", out["html"])
+        self.assertIn("document.title", out["html"])
+        self.assertIn('src="data:image/png;base64,', out["html"])
+        self.assertIn("url(data:image/png;base64,", out["html"])
+
+    def test_html_leaves_remote_assets_alone(self):
+        full = self.write("page.html", '<img src="https://example.com/x.png">')
+        out = c.file_preview(full)
+        self.assertIn('src="https://example.com/x.png"', out["html"])
+
+    def test_html_cannot_pull_in_files_outside_the_allowed_roots(self):
+        """HTML 里的绝对路径也得过白名单，不能变成任意文件读取。"""
+        full = self.write("evil.html", '<img src="/etc/hosts"><script src="/etc/passwd"></script>')
+        out = c.file_preview(full)
+        self.assertIn('src="/etc/hosts"', out["html"])
+        self.assertNotIn("root:", out["html"])
+
+    def test_html_script_cannot_break_out_of_its_tag(self):
+        self.write("evil.js", 'var a = "</script><img src=x>";')
+        full = self.write("index.html", '<script src="evil.js"></script>')
+        out = c.file_preview(full)
+        self.assertEqual(out["html"].count("</script>"), 1)
+        self.assertIn("<\\/script>", out["html"])
+
+    def test_html_does_not_read_files_outside_its_own_folder(self):
+        """HTML 是不可信输入：只认它自己目录树里的零件，别把家里别的文件读出来。"""
+        self.write("other/secret.png", b"\x89PNG\r\n\x1a\n" + b"0" * 16)
+        full = self.write("sub/page.html", '<img src="../other/secret.png">')
+        out = c.file_preview(full)
+        self.assertNotIn("data:image/png", out["html"])
+        self.assertIn("../other/secret.png", out["html"])
+
+    def test_html_only_inlines_page_parts(self):
+        """同目录的 PDF、文本不能借 <img>/<script> 被读进来再发出去。"""
+        self.write("secret.pdf", b"%PDF-1.4 top secret")
+        self.write("secret.txt", "TOP-SECRET-TEXT")
+        full = self.write("page.html", '<img src="secret.pdf"><script src="secret.txt"></script>')
+        out = c.file_preview(full)
+        self.assertNotIn("JVBERi", out["html"])
+        self.assertNotIn("TOP-SECRET-TEXT", out["html"])
+        self.assertGreaterEqual(out["dropped"], 2)
+
+    def test_html_inlines_fonts_referenced_from_css(self):
+        self.write("font.woff2", b"wOF2" + b"0" * 16)
+        self.write("a.css", "body{font-family:x;src:url(font.woff2)}")
+        full = self.write("page.html", '<link rel="stylesheet" href="a.css">')
+        out = c.file_preview(full)
+        self.assertIn("data:font/woff2;base64,", out["html"])
+
+    def test_html_over_the_size_cap_is_not_inlined(self):
+        full = self.write("huge.html", "x" * (c.PREVIEW_HTML_MAX_BYTES + 10))
+        out = c.file_preview(full)
+        self.assertEqual(out["kind"], "binary")
+
+    def test_page_argument_is_ignored_for_plain_text(self):
+        full = self.write("note.md", "hello")
+        out = c.file_preview(full, 3)
+        self.assertEqual(out["kind"], "text")
+        self.assertIn("hello", out["text"])
 
     def test_relative_paths_are_not_resolved(self):
         out = c.file_preview("skills/x/SKILL.md")

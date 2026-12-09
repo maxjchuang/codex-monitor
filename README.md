@@ -96,8 +96,12 @@ edits under `plugin/` are live after a reload. `sync-plugin.sh` mirrors `codex_c
   against an allowlist (`~`, `/tmp`, `/private/tmp`, `/private/var/folders`) before anything is
   read — a symlink pointing outside it is refused, and relative link targets stay plain text.
   Images open fitted to the panel with a *点一下看原尺寸* hint; tapping toggles 1:1 for reading
-  detail, and long source lines wrap instead of scrolling sideways. This only ever *reads* local
-  files; it never writes to Codex's own data.
+  detail, and long source lines wrap instead of scrolling sideways. **PDFs** open page by page —
+  the backend rasterises each page with macOS's own PDFKit, so the phone (whose WebView has no PDF
+  viewer) sees exactly what the desktop sees, and pages are fetched as you reach them instead of
+  the whole document at once. **HTML** files open in a sandboxed iframe with their local CSS, JS
+  and images inlined, so an exported report or a saved page renders in place. This only ever
+  *reads* local files; it never writes to Codex's own data.
 
 ### Sending work
 
@@ -166,6 +170,20 @@ garbage, and are stripped at read time if an old one is still around.
   which looked like “I sent work and the task stopped by itself”.
 - **Polling** — every 5s while something is running or you are typing, otherwise every 30s; paused
   while the tab is hidden, aborted on unmount.
+- **PDF is rendered, not embedded.** A desktop browser can display a PDF in an `<embed>`, but the
+  phone app is a WebView with no PDF viewer, so that path showed a blank rectangle. Instead
+  `codex_ctl.py` draws each page to an image through the system's PDFKit (a ~25-line JXA helper, no
+  extra dependency) at 1400px wide, JPEG at q0.82 — a text page is ~240KB that way and ~1.4MB as
+  a PNG, which matters on a phone — and caches it in the temp directory; the client asks for page
+  1, then for the next page as you scroll. Tap a page to read it at 1:1.
+- **Previewed HTML is untrusted input.** It runs in an iframe with `sandbox="allow-scripts"` — an
+  opaque origin, so it cannot reach the DSH page, its storage or its cookies — and its local
+  assets are inlined at read time because a sandboxed frame's requests carry no session. What may
+  be inlined is deliberately narrow: only files inside the HTML's own folder, and only page parts
+  (images, scripts, styles, fonts), so a page someone sends you cannot pull a document out of your
+  home directory and post it somewhere. The same origin is why the write routes (`send`,
+  `upload`) reject `Origin: null`: otherwise a saved HTML page could drive Codex on your behalf
+  even though it cannot read the response.
 - **A bad payload cannot blank the page.** Plugin pages render inside the host's own React tree, so
   a single uncaught render error unmounts the whole app and leaves a white screen until you
   reconnect. The page and the sidebar icon now sit inside an error boundary, and every payload
@@ -262,10 +280,10 @@ this path: they go through `codex queue`.
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests -v      # 192 tests, no Codex needed
-cd plugin && node verify-ui.mjs               # 130 render/structure checks
+python3 -m unittest discover -s tests -v      # 205 tests, no Codex needed
+cd plugin && node verify-ui.mjs               # 138 render/structure checks
 cd plugin && node verify-markdown.mjs         # 30 Markdown checks
-cd plugin && node verify-host.mjs             # 17 host-route checks (needs real Codex data)
+cd plugin && node verify-host.mjs             # 21 host-route checks (needs real Codex data)
 cd plugin && node preview.mjs /tmp/panel.png  # render the page from a fixture payload
 ```
 

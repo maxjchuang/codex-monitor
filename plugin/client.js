@@ -148,6 +148,12 @@ window.__ModuleLoader__.load({
       'file.imageAlt': '图片预览',
       'file.zoomIn': '点一下看原尺寸',
       'file.zoomOut': '点一下看全图',
+      'file.pdfLoading': '正在画第 {n} 页…',
+      'file.pdfPage': '第 {n} / {total} 页',
+      'file.pdfFailed': '这一页没画出来。',
+      'file.preview': '文件预览',
+      'file.htmlNote': '在只读沙箱里渲染，碰不到 DSH 页面。',
+      'file.htmlDropped': '有 {n} 个外部文件没能内联，样式可能不全。',
       'reply.note': 'Enter 发送，Shift+Enter 换行。追加为新的一轮，不打断正在跑的任务。',
       'reply.options': 'Codex 给出的选项（点击填入，需你自己发送）：',
       'chat.copy': '复制',
@@ -266,6 +272,12 @@ window.__ModuleLoader__.load({
       'file.imageAlt': 'Image preview',
       'file.zoomIn': 'Tap for full size',
       'file.zoomOut': 'Tap to fit',
+      'file.pdfLoading': 'Rendering page {n}…',
+      'file.pdfPage': 'Page {n} / {total}',
+      'file.pdfFailed': 'This page could not be rendered.',
+      'file.preview': 'File preview',
+      'file.htmlNote': 'Rendered in a read-only sandbox — it cannot touch the DSH page.',
+      'file.htmlDropped': '{n} external file(s) could not be inlined, so styling may be incomplete.',
       'reply.note': 'Enter sends, Shift+Enter for a new line. Appends a new turn without interrupting running work.',
       'reply.options': 'Options Codex offered (click to fill in, you still send):',
       'chat.copy': 'Copy',
@@ -937,6 +949,18 @@ button.cxm-files-head:focus-visible{outline:none;
   outline-offset:-2px}
 .cxm-preview-entry[data-dir='true'] .cxm-preview-entry-name{font-weight:500}
 .cxm-preview-entry-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* PDF：一页一张图，纵向排下来；点一下切到原尺寸看细节。 */
+.cxm-preview-pages{display:flex;flex-direction:column;gap:14px}
+.cxm-preview-page{display:flex;flex-direction:column;gap:6px;align-items:center}
+.cxm-preview-page[data-zoomable='true']{cursor:zoom-in}
+.cxm-preview-page[data-zoom='true']{cursor:zoom-out;align-items:flex-start}
+.cxm-preview-page img{display:block;width:100%;height:auto;border-radius:4px;
+  background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.28)}
+.cxm-preview-page[data-zoom='true'] img{width:auto;max-width:none}
+.cxm-preview-page-no{font-size:12px;line-height:16px;color:var(--dsw-alias-label-secondary)}
+/* HTML：整个正文区交给 iframe，别再留内边距。 */
+.cxm-preview-body[data-frame='true']{padding:0;overflow:hidden}
+.cxm-preview-frame{display:block;width:100%;height:100%;border:0;background:#fff}
 .cxm-preview-entry-size{margin-left:auto;flex:none;font-size:12px;
   color:var(--dsw-alias-label-tertiary)}
 /* DSH 的 .card 只有 padding-top:8px —— 左右和下边距是里面 .input 的
@@ -2833,9 +2857,117 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
 
     /**
      * 本机文件的预览层：点开对话里 [截图](/tmp/x.png) 这类链接时出现。
-     * 内容由插件后端读（浏览器打不开 file:// 路径），按后端给的 kind 分四种形态：
-     * 图片铺开看、文本带行号（链接带 :行号 就滚到那一行）、目录列一层、其它说明一下。
+     * 内容由插件后端读（浏览器打不开 file:// 路径），按后端给的 kind 分几种形态：
+     * 图片铺开看、PDF 一页页画成图、HTML 进沙箱 iframe、文本带行号（链接带 :行号
+     * 就滚到那一行）、目录列一层、其它说明一下。
      */
+    /**
+     * PDF：服务端用 PDFKit 把每页画成 JPEG，这里按需一页页取。
+     * 不在 iframe 里塞 PDF 是因为手机上的 WebView 没有 PDF 阅读器——那样点开是一片白，
+     * 而画成图以后手机和桌面看到的是同一个东西。
+     */
+    function PdfPreview({ t, file, scrollRef, zoomed, onToggleZoom }) {
+      const total = Math.max(1, asNumber(file.pages))
+      // 每页一个状态：还没取 / 正在画 / 画好了 / 这一页画不出来。
+      const [pages, setPages] = useState({})
+      // 正在路上的页号放在 ref 里：setState 是异步的，滚动事件会连着来。
+      const pending = useRef({})
+
+      const load = (index) => {
+        if (index < 1 || index > total || pending.current[index]) return
+        pending.current[index] = true
+        setPages((prev) => ({ ...prev, [index]: { phase: 'loading' } }))
+        call('POST', 'codex-monitor/file', { path: file.path, page: index })
+          .then((payload) => {
+            const data = payload?.data ?? null
+            const ready = data?.ok !== false && typeof data?.dataUrl === 'string'
+            setPages((prev) => ({
+              ...prev,
+              [index]: ready
+                ? { phase: 'ready', dataUrl: data.dataUrl }
+                : { phase: 'error' },
+            }))
+          })
+          .catch(() => {
+            setPages((prev) => ({ ...prev, [index]: { phase: 'error' } }))
+          })
+      }
+
+      // 第一页先出来，剩下的等滚到附近再取：几十页的 PDF 也不该一次拉几百 MB。
+      useEffect(() => {
+        pending.current = {}
+        setPages({})
+        load(1)
+      }, [file.path])
+
+      useEffect(() => {
+        const box = scrollRef?.current
+        if (!box) return
+        let stopped = false
+        const next = () => {
+          for (let index = 1; index <= total; index += 1) {
+            if (!pages[index]) return index
+          }
+          return null
+        }
+        const maybeLoad = () => {
+          if (stopped) return
+          const index = next()
+          if (index === null) return
+          // 一页比屏幕还矮时根本没得滚，那就直接接着取——否则下面永远是空白。
+          const notScrollable = box.scrollHeight <= box.clientHeight + 4
+          const nearBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 600
+          if (notScrollable || nearBottom) load(index)
+        }
+        box.addEventListener('scroll', maybeLoad, { passive: true })
+        // 首屏不满一屏时没有滚动事件，用个慢轮询把后面的页补上。
+        const timer = setInterval(maybeLoad, 400)
+        maybeLoad()
+        return () => {
+          stopped = true
+          box.removeEventListener('scroll', maybeLoad)
+          clearInterval(timer)
+        }
+      }, [pages, total, file.path])
+
+      const items = []
+      for (let index = 1; index <= total; index += 1) {
+        const page = pages[index]
+        // 还没轮到的页不占位：不然一打开就是几十个空白框。
+        if (!page) break
+        const zoomedNow = zoomed === index
+        items.push(
+          h(
+            'div',
+            {
+              key: index,
+              className: 'cxm-preview-page',
+              'data-zoom': zoomedNow ? 'true' : 'false',
+              'data-zoomable': page.phase === 'ready' ? 'true' : 'false',
+              onClick: () => {
+                if (page.phase === 'ready') onToggleZoom?.(index)
+              },
+            },
+            page.phase === 'ready'
+              ? h('img', {
+                  className: 'cxm-preview-page-img',
+                  src: page.dataUrl,
+                  alt: t('file.pdfPage', { n: index, total }),
+                })
+              : h(
+                  'div',
+                  { className: 'cxm-preview-note' },
+                  page.phase === 'error'
+                    ? t('file.pdfFailed')
+                    : t('file.pdfLoading', { n: index }),
+                ),
+            h('div', { className: 'cxm-preview-page-no' }, t('file.pdfPage', { n: index, total })),
+          ),
+        )
+      }
+      return h('div', { className: 'cxm-preview-pages' }, items)
+    }
+
     function FilePreview({ t, href, onClose }) {
       // 目录能一层层点进去，「上一级」得知道来路，所以用栈记路径。
       const [stack, setStack] = useState([href])
@@ -2844,6 +2976,8 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
       // 所以点一下切到 1:1。canZoom 由图片加载后量出来，比容器还小的图就别提示。
       const [zoomed, setZoomed] = useState(false)
       const [canZoom, setCanZoom] = useState(false)
+      // PDF 的「放大」是按页的：点第几页就放大第几页。
+      const [zoomedPage, setZoomedPage] = useState(null)
       const bodyRef = useRef(null)
       const shellRef = useRef(null)
       const current = stack[stack.length - 1]
@@ -2853,6 +2987,7 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
         setState({ phase: 'loading' })
         setZoomed(false)
         setCanZoom(false)
+        setZoomedPage(null)
         call('POST', 'codex-monitor/file', { path: current })
           .then((payload) => {
             if (alive) setState({ phase: 'ready', data: payload?.data ?? null })
@@ -2954,6 +3089,14 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
 
       let body = null
       let footer = null
+      // PDF 一打开就提示怎么放大，和图片预览保持一致。
+      if (state.phase === 'ready' && data?.kind === 'pdf') {
+        footer = h(
+          'div',
+          { className: 'cxm-preview-foot' },
+          t(zoomedPage !== null ? 'file.zoomOut' : 'file.zoomIn'),
+        )
+      }
       if (state.phase === 'loading') {
         body = h('div', { className: 'cxm-preview-note' }, t('file.loading'))
       } else if (state.phase === 'error') {
@@ -3000,6 +3143,32 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
         body = dirBody(data)
       } else if (data.kind === 'text') {
         body = textBody(data)
+      } else if (data.kind === 'pdf') {
+        body = h(PdfPreview, {
+          t,
+          file: data,
+          scrollRef: bodyRef,
+          zoomed: zoomedPage,
+          onToggleZoom: (index) => setZoomedPage((prev) => (prev === index ? null : index)),
+        })
+      } else if (data.kind === 'html') {
+        // 本地 HTML 是不可信输入：放进沙箱 iframe（不透明源），脚本能跑但碰不到
+        // DSH 的页面和存储。资源已经在服务端内联好了，不需要它再发请求。
+        body = h('iframe', {
+          className: 'cxm-preview-frame',
+          title: baseName(data.path),
+          srcDoc: asText(data.html),
+          sandbox: 'allow-scripts',
+          referrerPolicy: 'no-referrer',
+        })
+        // 说清楚这是只读沙箱：不然用户会以为在预览里点链接能操作 DSH。
+        footer = h(
+          'div',
+          { className: 'cxm-preview-foot' },
+          asNumber(data.dropped) > 0
+            ? t('file.htmlDropped', { n: asNumber(data.dropped) })
+            : t('file.htmlNote'),
+        )
       } else {
         body = h('div', { className: 'cxm-preview-note' }, t('file.binary', { size: humanSize(data.size) }))
       }
@@ -3010,7 +3179,7 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
           className: 'cxm-preview',
           role: 'dialog',
           'aria-modal': 'true',
-          'aria-label': t('file.imageAlt'),
+          'aria-label': t('file.preview'),
           tabIndex: -1,
           ref: shellRef,
           onKeyDown: (event) => {
@@ -3051,7 +3220,15 @@ html:not([data-platform='darwin']):not([data-windows-titlebar]) [data-sidebar-dr
             CloseGlyph(),
           ),
         ),
-        h('div', { className: 'cxm-preview-body', ref: bodyRef }, body),
+        h(
+          'div',
+          {
+            className: 'cxm-preview-body',
+            ref: bodyRef,
+            'data-frame': data?.kind === 'html' ? 'true' : undefined,
+          },
+          body,
+        ),
         footer,
       )
     }

@@ -25,10 +25,13 @@ apply({
   },
 })
 
-function mockReq(body) {
-  return (async function* () {
+function mockReq(body, headers = {}) {
+  const req = (async function* () {
     if (body !== undefined) yield Buffer.from(JSON.stringify(body))
   })()
+  req.headers = headers
+  req.url = '/'
+  return req
 }
 function mockRes() {
   const res = {
@@ -45,11 +48,11 @@ function mockRes() {
   }
   return res
 }
-async function hit(path, body) {
+async function hit(path, body, headers) {
   const handler = routes.get(path)
   if (!handler) return { status: 404, headers: null, body: { ok: false, error: 'not registered' } }
   const res = mockRes()
-  await handler(mockReq(body), res)
+  await handler(mockReq(body, headers), res)
   return res
 }
 
@@ -151,6 +154,56 @@ try {
   }
   const rejected = await hit('/codex-monitor/upload', { name: 'notes.txt', data: 'data:text/plain;base64,aGk=' })
   check('POST /upload rejects non-images', rejected.status === 400, `status=${rejected.status}`)
+
+  // PDF：第一次问页数，第二次要某一页；page 必须原样转到 serve，否则永远只有第一页。
+  const pdfText = join('/tmp', `verify-host-${process.pid}.txt`)
+  const pdfProbe = join('/tmp', `verify-host-${process.pid}.pdf`)
+  writeFileSync(pdfText, 'first page\n\fsecond page\n')
+  let madePdf = false
+  try {
+    execSync(`/usr/sbin/cupsfilter -m application/pdf ${pdfText} > ${pdfProbe} 2>/dev/null`)
+    madePdf = existsSync(pdfProbe)
+  } catch {
+    madePdf = false
+  }
+  if (madePdf) {
+    const info = await hit('/codex-monitor/file', { path: pdfProbe })
+    check(
+      'POST /file reports the PDF page count',
+      info.body.data?.kind === 'pdf' && info.body.data?.pages >= 2,
+      `kind=${info.body.data?.kind}, pages=${info.body.data?.pages}`,
+    )
+    const rendered = await hit('/codex-monitor/file', { path: pdfProbe, page: 2 })
+    check(
+      'POST /file forwards the page number and returns an image',
+      rendered.body.data?.kind === 'pdfPage' && rendered.body.data?.page === 2
+        && String(rendered.body.data?.dataUrl ?? '').startsWith('data:image/jpeg;base64,'),
+      `kind=${rendered.body.data?.kind}, page=${rendered.body.data?.page}`,
+    )
+  }
+
+  // 本地 HTML 预览跑在不透明源的沙箱 iframe 里：它能发请求，但不能替用户操作 Codex。
+  // 用一个不存在的 threadId：万一守卫失效，也只是「找不到会话」，不会真发出去。
+  const foreign = await hit(
+    '/codex-monitor/send',
+    { threadId: '00000000-0000-0000-0000-000000000000', message: 'x' },
+    { origin: 'null' },
+  )
+  check('POST /send refuses a sandboxed origin', foreign.status === 403, `status=${foreign.status}`)
+  const foreignUpload = await hit(
+    '/codex-monitor/upload',
+    { name: 'x.png', data: png },
+    { origin: 'null' },
+  )
+  check('POST /upload refuses a sandboxed origin', foreignUpload.status === 403,
+    `status=${foreignUpload.status}`)
+  for (const junk of [pdfText, pdfProbe]) {
+    try {
+      unlinkSync(junk)
+    } catch {
+      /* already gone */
+    }
+  }
   if (typeof saved.path === 'string' && saved.path.includes('/.codex-monitor/uploads/')) {
     try {
       unlinkSync(saved.path)

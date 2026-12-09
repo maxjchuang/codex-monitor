@@ -115,5 +115,11 @@
   "changes.expandAria": "Show all {count} changed files",
   "changes.collapseAria": "Collapse changed files",
   "clock.md": "{m}/{d}",
-  "clock.ymd": "{y}-{m}-{d}"
+  "clock.ymd": "{y}-{m}-{d}",
+  "file.pdfLoading": "Rendering page {n}…",
+  "file.pdfPage": "Page {n} / {total}",
+  "file.pdfFailed": "This page could not be rendered.",
+  "file.preview": "File preview",
+  "file.htmlNote": "Rendered in a read-only sandbox — it cannot touch the DSH page.",
+  "file.htmlDropped": "{n} external file(s) could not be inlined, so styling may be incomplete."
 }

@@ -64,6 +64,22 @@ function sendJson(res, status, body) {
   res.end(payload)
 }
 
+/**
+ * 本地 HTML 预览跑在不透明源（Origin: null）的沙箱 iframe 里。它读不到响应，
+ * 但仍然能把请求发出来 —— 不拦的话，一份别人发来的 HTML 就能替用户给 Codex 派活。
+ * 只拦 "null"：正常页面同源请求带的是自己的 origin，Pocket 走代理也不会变成 null。
+ */
+function isSandboxOrigin(req) {
+  const origin = req.headers?.origin
+  return typeof origin === 'string' && origin.trim().toLowerCase() === 'null'
+}
+
+function rejectSandboxOrigin(req, res) {
+  if (!isSandboxOrigin(req)) return false
+  sendJson(res, 403, { ok: false, error: 'sandboxed origin is not allowed to write' })
+  return true
+}
+
 async function readBody(req, limit = BODY_LIMIT) {
   const chunks = []
   let size = 0
@@ -315,6 +331,7 @@ export function apply(ctx) {
       path: UPLOAD_ROUTE,
       handler: async (req, res) => {
         try {
+          if (rejectSandboxOrigin(req, res)) return
           const body = await readBody(req, UPLOAD_LIMIT)
           const data = await call('/codex-monitor/upload', {
             name: String(body.name ?? 'image'),
@@ -345,7 +362,9 @@ export function apply(ctx) {
             sendJson(res, 400, { ok: false, error: 'path required' })
             return
           }
-          const data = await call('/codex-monitor/file', { path: target })
+          // page 是 PDF 的页号（从 1 开始）：前端一页页取，一次只画一页。
+          const page = Number.isFinite(Number(body.page)) ? Math.trunc(Number(body.page)) : null
+          const data = await call('/codex-monitor/file', { path: target, page })
           sendJson(res, 200, { ok: true, data })
         } catch (error) {
           sendJson(res, error?.missingPython ? 503 : 500, {
@@ -363,6 +382,7 @@ export function apply(ctx) {
       path: SEND_ROUTE,
       handler: async (req, res) => {
         try {
+          if (rejectSandboxOrigin(req, res)) return
           const body = await readBody(req)
           const message = String(body.message ?? '').trim()
           if (!body.threadId || !message) {

@@ -34,6 +34,22 @@ let dirty = false
 let pendingEffects = []
 // 预览层（本机文件链接点开后那层）的节点，每次渲染重新收集。
 const previewNodes = []
+// PDF 的滚动区：插件 addEventListener('scroll') 时留下来，探针用它模拟滚到底。
+const pdfScrollBoxes = []
+// 这一轮画出来了几页 PDF：假 DOM 没有布局，滚动高度按页数折算。
+let pdfPageCount = 0
+
+// 预览层里已经贴出来的 PDF 页数：假 DOM 没有布局，用页数折算滚动高度。
+function countPdfPages(node) {
+  let count = 0
+  const visit = (child) => {
+    if (!child || typeof child !== 'object') return
+    if (child.props?.className === 'cxm-preview-page') count += 1
+    for (const kid of child.children || []) visit(kid)
+  }
+  visit(node)
+  return count
+}
 
 function slot() {
   const key = `${path}#${hookIndex}`
@@ -216,7 +232,8 @@ const statusPayload = {
       // Codex 发的图走 Markdown 图片语法，后端已把路径换成 data URL。
       { role: 'agent', at: 1795431028, final: true,
         text: '截图如下：\n\n![勾选态](data:image/png;base64,iVBORw0KGgo=)\n\n还有一张读不到的：\n\n![坏图](/nope/missing.png)'
-          + '\n\n对比：[超高行截图](/tmp/probe/4001.png) · [源码](/tmp/probe/grid.tsx:16) · [证据目录](/tmp/probe/evidence)' },
+          + '\n\n对比：[超高行截图](/tmp/probe/4001.png) · [源码](/tmp/probe/grid.tsx:16) · [证据目录](/tmp/probe/evidence)'
+          + '\n\n附件：[验收报告](/tmp/probe/report.pdf) · [对比页](/tmp/probe/diff.html)' },
       // 一轮里改过的文件：后端已经合并好挂在答复上，界面上画成卡片。
       { role: 'agent', at: 1795431029, final: true, text: '改完了。',
         changes: { added: 84, deleted: 25, files: [
@@ -293,8 +310,13 @@ globalThis.fetch = async (url, options) => {
   // 正文里点开的本机文件：三种形态各回一份，预览层照着画。
   if (String(url).includes('codex-monitor/file')) {
     let asked = ''
-    try { asked = JSON.parse(options.body).path } catch { asked = '' }
-    fileAsks.push(asked)
+    let askedPage = null
+    try {
+      const body = JSON.parse(options.body)
+      asked = body.path
+      askedPage = body.page ?? null
+    } catch { asked = '' }
+    fileAsks.push(askedPage ? `${asked}#${askedPage}` : asked)
     const reply = (data) => ({ ok: true, status: 200, json: async () => ({ ok: true, data }) })
     if (asked.endsWith('.png')) {
       return reply({ ok: true, kind: 'image', path: asked, line: null, size: 2048,
@@ -304,6 +326,22 @@ globalThis.fetch = async (url, options) => {
       const lines = Array.from({ length: 30 }, (_, i) => `const row${i + 1} = ${i + 1}`)
       return reply({ ok: true, kind: 'text', path: asked.replace(/:16$/, ''), line: 16,
         size: 4096, mime: 'text/plain', text: lines.join('\n'), truncated: false })
+    }
+    // PDF 分两次请求：先问页数，再一页一页取（服务端用 PDFKit 画成 PNG）。
+    if (asked.endsWith('.pdf')) {
+      if (askedPage) {
+        return reply({ ok: true, kind: 'pdfPage', path: asked, line: null, size: 20480,
+          page: Number(askedPage), pages: 3, width: 1400, height: 1811, mime: 'image/jpeg',
+          dataUrl: 'data:image/jpeg;base64,/9j/4AAQ' })
+      }
+      return reply({ ok: true, kind: 'pdf', path: asked, line: null, size: 20480,
+        pages: 3, mime: 'application/pdf' })
+    }
+    // 本地 HTML：资源已内联，前端只管塞进沙箱 iframe。
+    if (asked.endsWith('.html')) {
+      return reply({ ok: true, kind: 'html', path: asked, line: null, size: 4096,
+        mime: 'text/html', assets: 2, dropped: 0,
+        html: '<!doctype html><html><body><h1>diff</h1></body></html>' })
     }
     if (asked.endsWith('evidence')) {
       return reply({ ok: true, kind: 'dir', path: asked, line: null, entries: [
@@ -534,6 +572,7 @@ function walk(node, at) {
   if (typeof node.props?.className === 'string' && node.props.className.includes('cxm-preview')) {
     previewNodes.push({ cls: node.props.className, node })
   }
+  if (node.props?.className === 'cxm-preview-page') pdfPageCount += 1
   // 正文里的 Markdown 图单独统计，别和附件缩略图混在一起。
   if (node.type === 'img' && node.props?.className === 'cxm-md-img') {
     globalThis.__mdImgs = globalThis.__mdImgs ?? []
@@ -734,6 +773,25 @@ function walk(node, at) {
   parentClass = outerClass
 }
 
+// 预览层的滚动区要等子节点画完才能算：假 React 不给 ref 赋值，PDF 的
+// 「滚到底取下一页」靠 ref 拿滚动区，滚动高度按已贴出的页数折算。
+function patchPreviewBodies() {
+  for (const { cls, node } of previewNodes) {
+    if (!cls.includes('cxm-preview-body')) continue
+    node.scrollHeight = 300 + 1200 * pdfPageCount
+    node.clientHeight = 800
+    node.scrollTop = 0
+    // 源码预览会用它找「要跳到的那一行」；假 DOM 没有选择器，回 null 就是「没有行号」。
+    node.querySelector = () => null
+    // 滚动监听在假 DOM 里不会触发；探针拿到节点后手动把 scrollTop 拨到底。
+    node.addEventListener = (type) => {
+      if (type === 'scroll') pdfScrollBoxes.push(node)
+    }
+    node.removeEventListener = () => {}
+    if (node.props?.ref && typeof node.props.ref === 'object') node.props.ref.current = node
+  }
+}
+
 function renderOnce() {
   globalThis.__rc = (globalThis.__rc || 0) + 1
   dirty = false
@@ -752,6 +810,7 @@ function renderOnce() {
   // 每次重渲染都要从头数，否则多次 walk 会把同一张图累计好几次。
   globalThis.__mdImgs = []
   previewNodes.length = 0
+  pdfPageCount = 0
   cardChildClasses = []
   inputWrapChildClasses = []
   attachButton = null
@@ -773,6 +832,7 @@ function renderOnce() {
   path = ''
   const page = regs.find((r) => r.o.name === 'main')
   walk(React.createElement(page.c), '')
+  patchPreviewBodies()
   const effects = pendingEffects
   pendingEffects = []
   for (const fn of effects) {
@@ -1084,10 +1144,76 @@ async function zoomProbe() {
   snap.closed = !previewNodes.some((n) => n.cls === 'cxm-preview')
   return snap
 }
+// PDF：服务端一页页画成图。这里验证「打开就取第一页、滚到底再取下一页、点一下放大」。
+async function openPdfLink() {
+  await cleanRemount()
+  intervals.length = 0
+  const link = clickables.find((b) => b.label === '/tmp/probe/report.pdf')
+  if (!link) return { missing: true }
+  link.onClick()
+  await settle()
+  const pageNodes = () => previewNodes.filter((n) => n.cls === 'cxm-preview-page')
+  const images = () => previewNodes.filter((n) => n.cls === 'cxm-preview-page-img')
+  const snap = {
+    opened: previewNodes.some((n) => n.cls === 'cxm-preview'),
+    name: previewText('cxm-preview-name'),
+    pages: pageNodes().length,
+    firstImg: images()[0]?.node.props.src ?? '',
+    firstCaption: pageNodes()[0] ? nodeText(pageNodes()[0].node) : '',
+    zoomable: pageNodes()[0]?.node.props['data-zoomable'] ?? null,
+    hint: previewText('cxm-preview-foot'),
+  }
+  // 首屏只取第一页：一页比一屏高，没滚到底就不该继续拉。
+  snap.scrollHeight = pdfScrollBoxes[pdfScrollBoxes.length - 1]?.scrollHeight ?? 0
+  // 模拟滚到底：把插件监听着的那块滚动区拨到底，再驱动一次定时器。
+  const box = pdfScrollBoxes[pdfScrollBoxes.length - 1]
+  if (box) box.scrollTop = Math.max(0, box.scrollHeight - box.clientHeight)
+  intervals.forEach((fn) => fn())
+  await settle()
+  snap.afterTick = pageNodes().length
+  snap.secondImg = images()[1]?.node.props.src ?? ''
+  pageNodes()[0]?.node.props.onClick?.()
+  await settle()
+  snap.zoomed = pageNodes()[0]?.node.props['data-zoom']
+  snap.zoomHint = previewText('cxm-preview-foot')
+  pageNodes()[0]?.node.props.onClick?.()
+  await settle()
+  snap.backToFit = pageNodes()[0]?.node.props['data-zoom']
+  clickables.find((b) => b.label === '关闭预览')?.onClick?.()
+  await settle()
+  snap.closed = !previewNodes.some((n) => n.cls === 'cxm-preview')
+  return snap
+}
+
+// 本地 HTML：沙箱 iframe 里渲染，正文区不再留白边。
+async function openHtmlLink() {
+  await cleanRemount()
+  const link = clickables.find((b) => b.label === '/tmp/probe/diff.html')
+  if (!link) return { missing: true }
+  link.onClick()
+  await settle()
+  const frame = previewNodes.find((n) => n.cls === 'cxm-preview-frame')
+  const body = previewNodes.find((n) => n.cls === 'cxm-preview-body')
+  const snap = {
+    opened: previewNodes.some((n) => n.cls === 'cxm-preview'),
+    frameTag: frame?.node.type ?? null,
+    sandbox: frame?.node.props.sandbox ?? null,
+    srcDoc: String(frame?.node.props.srcDoc ?? ''),
+    frameData: body?.node.props['data-frame'] ?? null,
+    note: previewText('cxm-preview-foot'),
+  }
+  clickables.find((b) => b.label === '关闭预览')?.onClick?.()
+  await settle()
+  snap.closed = !previewNodes.some((n) => n.cls === 'cxm-preview')
+  return snap
+}
+
 const zoomState = await zoomProbe()
 const shotPreview = await openFileLink('/tmp/probe/4001.png')
 const codePreview = await openFileLink('/tmp/probe/grid.tsx:16')
 const dirPreview = await openFileLink('/tmp/probe/evidence')
+const pdfPreview = await openPdfLink()
+const htmlPreview = await openHtmlLink()
 
 const checks = [
   ['styles injected into document.head (badge survives unmount)',
@@ -1148,6 +1274,26 @@ const checks = [
   ['directory link lists its entries', dirPreview.opened && dirPreview.entries.length === 2],
   ['directory entry names keep their slash for folders',
     dirPreview.entries.some((x) => x.includes('sub/'))],
+  // PDF 不能只是「文件不能预览」：手机上的 WebView 没有 PDF 阅读器，必须画成图。
+  ['pdf link opens as rendered pages',
+    pdfPreview.opened && pdfPreview.pages === 1 && pdfPreview.name === 'report.pdf'],
+  ['pdf page image is a data url with a page caption',
+    pdfPreview.firstImg.startsWith('data:image/jpeg') && pdfPreview.firstCaption.includes('第 1 / 3 页')],
+  ['pdf loads the next page on scroll, not all at once',
+    pdfPreview.afterTick === 2 && pdfPreview.secondImg.startsWith('data:image/jpeg')],
+  ['pdf page can be zoomed to full size and back',
+    pdfPreview.zoomable === 'true' && pdfPreview.zoomed === 'true'
+      && pdfPreview.backToFit === 'false' && pdfPreview.closed],
+  ['pdf zoom hint follows the zoom state',
+    pdfPreview.hint === '点一下看原尺寸' && pdfPreview.zoomHint === '点一下看全图'],
+  // 本地 HTML 是不可信输入：只能进沙箱 iframe，不能碰 DSH 页面。
+  ['html link renders in a sandboxed iframe',
+    htmlPreview.opened && htmlPreview.frameTag === 'iframe'
+      && htmlPreview.sandbox === 'allow-scripts'
+      && htmlPreview.srcDoc.includes('<h1>diff</h1>')],
+  ['html preview drops the body padding for the frame',
+    htmlPreview.frameData === 'true' && htmlPreview.closed],
+  ['html preview explains the sandbox', htmlPreview.note === '在只读沙箱里渲染，碰不到 DSH 页面。'],
 
   ['transcript: pending question block', joined.includes('Codex 在等你回答')],
   ['transcript: option buttons offered', joined.includes('删除这条临时记录')],
